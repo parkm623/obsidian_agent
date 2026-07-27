@@ -185,16 +185,25 @@ numbers. `complete_review_item()` marks one pending item done by line number.
 - `capture_project_idea(project_name, idea)`
 
 These tools are designed for agents working inside another development project.
-They create and update project-specific notes under:
+They create and update project-specific notes following the shared vault
+taxonomy (see the vault's `AGENTS.md` and `_templates/`):
 
 ```text
-Projects/<project_name>/
-  Overview.md
-  Dev Log.md
-  Decisions.md
-  Ideas.md
-  Changes.md
+projects/<project_name>/
+  brief.md        무엇을·왜 (목적, 범위, 제약)
+  progress.md     현재 상태 + 최근 로그(최신이 위) + 다음 할 일 + 아이디어
+  playbook.md     이 프로젝트에서 AI를 다루는 방식
+  decisions/
+    NNNN-*.md      결정 하나당 ADR 파일 하나 (왜 이렇게 설계했나)
 ```
+
+- `create_project_workspace()` seeds `brief.md`, `progress.md`, `playbook.md`,
+  and an empty `decisions/` folder.
+- `log_project_update()` prepends a timestamped bullet under progress.md's
+  "최근 로그 (최신이 위)" (newest on top).
+- `record_project_decision()` creates the next `decisions/NNNN-*.md` ADR file,
+  auto-incrementing the number.
+- `capture_project_idea()` adds an idea under progress.md's "아이디어 / 나중에".
 
 Use them when an agent should record implementation progress, architectural
 decisions, open ideas, or context from a separate codebase into Obsidian.

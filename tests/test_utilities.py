@@ -297,11 +297,21 @@ class WorkflowUtilityTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             vault_path = Path(temp_dir)
-            self.assertEqual(project_base_title("demo"), "Projects/demo")
+            self.assertEqual(project_base_title("demo"), "projects/demo")
             result = create_project_workspace(vault_path, "demo")
             update_result = log_project_update(vault_path, "demo", "Implemented logging.")
 
-        self.assertEqual(result, "OK: project workspace 'Projects/demo' is ready.")
+            project_dir = vault_path / "projects" / "demo"
+            self.assertTrue((project_dir / "brief.md").exists())
+            self.assertTrue((project_dir / "progress.md").exists())
+            self.assertTrue((project_dir / "playbook.md").exists())
+            self.assertTrue((project_dir / "decisions").is_dir())
+            self.assertIn(
+                "Implemented logging.",
+                (project_dir / "progress.md").read_text(encoding="utf-8"),
+            )
+
+        self.assertEqual(result, "OK: project workspace 'projects/demo' is ready.")
         self.assertEqual(update_result, "OK: logged project update.")
 
     def test_project_workspace_rejects_empty_project_name(self):
@@ -317,3 +327,29 @@ class WorkflowUtilityTests(unittest.TestCase):
             result = record_project_decision(Path(temp_dir), "demo", "")
 
         self.assertEqual(result, "ERROR: project decision is required.")
+
+    def test_record_project_decision_increments_adr_numbers(self):
+        from obsidian_agent.workflows import record_project_decision
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            vault_path = Path(temp_dir)
+            first = record_project_decision(vault_path, "demo", "Use file-based storage")
+            second = record_project_decision(vault_path, "demo", "Adopt ADR-per-file")
+
+            decisions_dir = vault_path / "projects" / "demo" / "decisions"
+            adr_files = sorted(p.name for p in decisions_dir.glob("*.md"))
+
+        self.assertTrue(first.startswith("OK: recorded decision ADR-0001"))
+        self.assertTrue(second.startswith("OK: recorded decision ADR-0002"))
+        self.assertEqual(adr_files, ["0001-use-file-based-storage.md", "0002-adopt-adr-per-file.md"])
+
+    def test_log_project_update_keeps_newest_on_top(self):
+        from obsidian_agent.workflows import log_project_update
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            vault_path = Path(temp_dir)
+            log_project_update(vault_path, "demo", "first entry")
+            log_project_update(vault_path, "demo", "second entry")
+            progress = (vault_path / "projects" / "demo" / "progress.md").read_text(encoding="utf-8")
+
+        self.assertLess(progress.index("second entry"), progress.index("first entry"))

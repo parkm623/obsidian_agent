@@ -1,0 +1,6 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# 로컬 머신 설정 (머신마다 vault 경로가 다름)
+obsidian_agent.toml

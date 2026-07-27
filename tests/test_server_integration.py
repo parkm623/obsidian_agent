@@ -89,23 +89,25 @@ class ObsidianServerTests(unittest.TestCase):
         )
         idea_result = self.server.capture_project_idea("obsidian-agent", "Use this MCP in new repos.")
 
-        self.assertEqual(workspace_result, "OK: project workspace 'Projects/obsidian-agent' is ready.")
+        project_dir = self.vault_path / "projects" / "obsidian-agent"
+
+        self.assertEqual(workspace_result, "OK: project workspace 'projects/obsidian-agent' is ready.")
         self.assertEqual(update_result, "OK: logged project update.")
-        self.assertEqual(decision_result, "OK: recorded project decision.")
+        self.assertTrue(decision_result.startswith("OK: recorded decision ADR-0001"))
         self.assertEqual(idea_result, "OK: captured project idea.")
-        self.assertTrue((self.vault_path / "Projects" / "obsidian-agent" / "Overview.md").exists())
-        self.assertIn(
-            "Added project memory tools.",
-            (self.vault_path / "Projects" / "obsidian-agent" / "Dev Log.md").read_text(encoding="utf-8"),
-        )
-        self.assertIn(
-            "Keep project memory tools append-only.",
-            (self.vault_path / "Projects" / "obsidian-agent" / "Decisions.md").read_text(encoding="utf-8"),
-        )
-        self.assertIn(
-            "Use this MCP in new repos.",
-            (self.vault_path / "Projects" / "obsidian-agent" / "Ideas.md").read_text(encoding="utf-8"),
-        )
+
+        self.assertTrue((project_dir / "brief.md").exists())
+        self.assertTrue((project_dir / "playbook.md").exists())
+
+        progress = (project_dir / "progress.md").read_text(encoding="utf-8")
+        self.assertIn("Added project memory tools.", progress)
+        self.assertIn("Use this MCP in new repos.", progress)
+
+        adr_files = list((project_dir / "decisions").glob("0001-*.md"))
+        self.assertEqual(len(adr_files), 1)
+        adr_text = adr_files[0].read_text(encoding="utf-8")
+        self.assertIn("Keep project memory tools append-only.", adr_text)
+        self.assertIn("Avoid workflow complexity before real use.", adr_text)
 
     def test_duplicate_create_gets_timestamped_copy(self):
         first = self.server.create_note("Duplicate", "one", None)
