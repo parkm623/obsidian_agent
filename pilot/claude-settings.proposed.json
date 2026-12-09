@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "SessionStart": [{"matcher": "startup|resume|clear|compact", "hooks": [{"type": "command", "command": "C:/Users/minso/AppData/Local/Python/pythoncore-3.14-64/python.exe -B C:/Users/minso/Desktop/Min/Dev/github/obsidian_agent/pilot_hook.py --config C:/Users/minso/Desktop/Min/Dev/github/obsidian_agent/pilot/config.json --client claude", "timeout": 15}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "C:/Users/minso/AppData/Local/Python/pythoncore-3.14-64/python.exe -B C:/Users/minso/Desktop/Min/Dev/github/obsidian_agent/pilot_hook.py --config C:/Users/minso/Desktop/Min/Dev/github/obsidian_agent/pilot/config.json --client claude", "timeout": 15}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "C:/Users/minso/AppData/Local/Python/pythoncore-3.14-64/python.exe -B C:/Users/minso/Desktop/Min/Dev/github/obsidian_agent/pilot_hook.py --config C:/Users/minso/Desktop/Min/Dev/github/obsidian_agent/pilot/config.json --client claude", "timeout": 15}]}]
+  }
+}

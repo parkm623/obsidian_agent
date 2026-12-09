@@ -1,61 +1,50 @@
+"""JSON CLI for the same minimal recording services exposed by MCP."""
 import argparse
 import json
 import sys
-from collections.abc import Callable
+from pathlib import Path
+
+ALIASES = {
+    'daily-flush': 'flush_daily_chat_notes', 'daily-context': 'read_daily_chat_context',
+    'daily-import': 'import_daily_chat_messages',
+    'daily-catch-up': 'catch_up_daily_chat',
+    'daily-select-source': 'select_daily_chat_source',
+    'status': 'get_system_status', 'graph': 'get_note_graph', 'search': 'search_notes',
+    'missing-links': 'find_missing_links', 'orphans': 'find_orphan_notes',
+    'record-register': 'register_recording_project', 'record-enable': 'set_project_recording',
+    'chat-register': 'register_chat_project',
+    'chat-history-import': 'import_chat_history', 'chat-history-list': 'list_imported_chat_history',
+    'record-status': 'get_recording_status', 'record-projects': 'list_recording_projects',
+    'drive-backup-targets': 'list_drive_backup_targets',
+    'record-list': 'list_records', 'record-read': 'read_record', 'record-import': 'import_project_records',
+    'conversation-list': 'list_project_conversations', 'conversation-read': 'read_project_conversation',
+    'conversation-export': 'export_project_conversations',
+    'claude-export-preview': 'preview_claude_export', 'claude-export-import': 'import_selected_claude_records',
+    'record-rebuild': 'rebuild_record_views', 'record-context': 'get_recording_context',
+    'context-mark': 'mark_project_context', 'topic-create': 'create_project_topic',
+    'decision-record': 'record_project_decision', 'links-update': 'update_project_links',
+    'migration-preview': 'preview_record_migration', 'migration-apply': 'apply_record_migration',
+    'work-list': 'list_shared_work', 'work-context': 'get_work_context', 'work-init': 'initialize_shared_work',
+    'work-begin': 'begin_work', 'work-checkpoint': 'checkpoint_work', 'work-handoff': 'handoff_work',
+    'context-update': 'update_work_context',
+}
 
 
-Operation = Callable[..., object]
-
-
-def print_json(data: object) -> None:
-    print(json.dumps(data, ensure_ascii=False, indent=2))
-
-
-def cli_main(operations: dict[str, Operation], argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Manage the Obsidian Agent index and graph.")
-    subparsers = parser.add_subparsers(dest="command", required=True)
-
-    subparsers.add_parser("rebuild", help="Rebuild the note index from scratch.")
-    subparsers.add_parser("sync", help="Synchronize changed notes into the index.")
-
-    search_parser = subparsers.add_parser("search", help="Search indexed notes.")
-    search_parser.add_argument("query")
-    search_parser.add_argument("--limit", type=int, default=10)
-
-    graph_parser = subparsers.add_parser("graph", help="Print the indexed note graph as JSON.")
-    graph_parser.add_argument("--resolved-only", action="store_true")
-
-    subparsers.add_parser("knowledge-graph", help="Print the curated knowledge graph as JSON.")
-    subparsers.add_parser("export-kg", help="Export the curated knowledge graph as JSON.")
-    subparsers.add_parser("missing-links", help="Print unresolved wiki links as JSON.")
-    subparsers.add_parser("orphans", help="Print orphan notes as JSON.")
-    subparsers.add_parser("status", help="Print vault and index status as JSON.")
-
+def recording_cli(operations, argv=None):
+    parser = argparse.ArgumentParser(description='Opt-in Obsidian project recording and native graph')
+    parser.add_argument('command', choices=sorted(ALIASES))
+    parser.add_argument('--input', help='UTF-8 JSON argument file, or - for standard input')
     args = parser.parse_args(argv)
-
-    if args.command == "rebuild":
-        print(operations["rebuild"]())
-    elif args.command == "sync":
-        print(operations["sync"]())
-    elif args.command == "search":
-        print_json(operations["search"](args.query, limit=args.limit))
-    elif args.command == "graph":
-        print_json(operations["graph"](include_unresolved=not args.resolved_only))
-    elif args.command == "knowledge-graph":
-        print_json(operations["knowledge_graph"]())
-    elif args.command == "export-kg":
-        print_json(operations["export_knowledge_graph"]())
-    elif args.command == "missing-links":
-        print_json(operations["missing_links"]())
-    elif args.command == "orphans":
-        print_json(operations["orphans"]())
-    elif args.command == "status":
-        print_json(operations["status"]())
-    else:
-        parser.error(f"unknown command: {args.command}")
-
-    return 0
-
-
-def cli_entry(operations: dict[str, Operation]) -> int:
-    return cli_main(operations, sys.argv[1:])
+    try:
+        if args.input == '-':
+            payload = json.load(sys.stdin)
+        else:
+            payload = json.loads(Path(args.input).read_text(encoding='utf-8-sig')) if args.input else {}
+        if not isinstance(payload, dict):
+            raise ValueError('Expected JSON argument object')
+        result = operations[ALIASES[args.command]](**payload)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        print('ERROR: ' + str(exc), file=sys.stderr)
+        return 1

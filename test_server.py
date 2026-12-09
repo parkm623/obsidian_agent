@@ -1,13 +1,12 @@
 import sys
 import unittest
+from pathlib import Path
 
 
 def _suite() -> unittest.TestSuite:
     loader = unittest.defaultTestLoader
-    suite = unittest.TestSuite()
-    for module_name in ("tests.test_server_integration", "tests.test_utilities"):
-        suite.addTests(loader.loadTestsFromName(module_name))
-    return suite
+    root = Path(__file__).resolve().parent
+    return loader.discover(str(root / "tests"), top_level_dir=str(root))
 
 
 def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: str | None) -> unittest.TestSuite:

@@ -3,7 +3,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from obsidian_agent.notes import extract_links, extract_tags
+from obsidian_agent.notes import extract_aliases, extract_links, extract_tags, is_safe_path
 
 
 def connect(index_path: Path) -> sqlite3.Connection:
@@ -33,52 +33,8 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE notes ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'")
     if "links" not in columns:
         connection.execute("ALTER TABLE notes ADD COLUMN links TEXT NOT NULL DEFAULT '[]'")
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS entities (
-            name TEXT PRIMARY KEY,
-            entity_type TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )
-        """
-    )
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS entity_observations (
-            entity_name TEXT NOT NULL,
-            observation TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            PRIMARY KEY (entity_name, observation),
-            FOREIGN KEY (entity_name) REFERENCES entities(name) ON DELETE CASCADE
-        )
-        """
-    )
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS relations (
-            source TEXT NOT NULL,
-            relation TEXT NOT NULL,
-            target TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            PRIMARY KEY (source, relation, target),
-            FOREIGN KEY (source) REFERENCES entities(name) ON DELETE CASCADE,
-            FOREIGN KEY (target) REFERENCES entities(name) ON DELETE CASCADE
-        )
-        """
-    )
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS note_entities (
-            note_path TEXT NOT NULL,
-            note_title TEXT NOT NULL,
-            entity_name TEXT NOT NULL,
-            relation TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            PRIMARY KEY (note_path, entity_name, relation),
-            FOREIGN KEY (entity_name) REFERENCES entities(name) ON DELETE CASCADE
-        )
-        """
-    )
+    if "aliases" not in columns:
+        connection.execute("ALTER TABLE notes ADD COLUMN aliases TEXT NOT NULL DEFAULT '[]'")
     connection.execute(
         """
         CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts
@@ -107,24 +63,30 @@ def note_index_row(path: Path, vault_path: Path, indexed_at: str) -> dict[str, o
         "content_hash": hash_file(path),
         "tags": json.dumps(extract_tags(content), ensure_ascii=False),
         "links": json.dumps(extract_links(content), ensure_ascii=False),
+        "aliases": json.dumps(extract_aliases(content), ensure_ascii=False),
         "content": content,
         "indexed_at": indexed_at,
     }
 
 
-def markdown_note_paths(vault_path: Path, ignored_folders: set[str]) -> list[Path]:
+def markdown_note_paths(vault_path: Path, ignored_folders: set[str] | None = None) -> list[Path]:
+    if not vault_path.is_dir():
+        raise FileNotFoundError(f'Vault directory does not exist: {vault_path}')
+    ignored = {'.obsidian_agent', *(ignored_folders or set())}
     return sorted(
         path
         for path in vault_path.rglob("*.md")
-        if path.is_file() and not any(part in ignored_folders for part in path.relative_to(vault_path).parts)
+        if path.is_file() and is_safe_path(path, vault_path)
+        and not any(part in ignored for part in path.relative_to(vault_path).parts)
+        and not any(path.relative_to(vault_path).as_posix().startswith(folder.strip('/') + '/') for folder in ignored)
     )
 
 
 def replace_index_row(connection: sqlite3.Connection, row: dict[str, object]) -> None:
     connection.execute(
         """
-        INSERT OR REPLACE INTO notes (path, title, mtime, size_bytes, content_hash, tags, links, indexed_at)
-        VALUES (:path, :title, :mtime, :size_bytes, :content_hash, :tags, :links, :indexed_at)
+        INSERT OR REPLACE INTO notes (path, title, mtime, size_bytes, content_hash, tags, links, aliases, indexed_at)
+        VALUES (:path, :title, :mtime, :size_bytes, :content_hash, :tags, :links, :aliases, :indexed_at)
         """,
         row,
     )

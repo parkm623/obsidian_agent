@@ -1,4 +1,5 @@
 import json
+import posixpath
 import sqlite3
 from collections.abc import Callable
 from datetime import datetime
@@ -12,8 +13,8 @@ ConnectionFactory = Callable[[], sqlite3.Connection]
 SchemaInitializer = Callable[[sqlite3.Connection], None]
 
 
-def list_notes_in_vault(vault_path: Path) -> list[str]:
-    return sorted(note_name(path, vault_path) for path in vault_path.rglob("*.md") if path.is_file())
+def list_notes_in_vault(vault_path: Path, ignored_folders: set[str] | None = None) -> list[str]:
+    return [note_name(path, vault_path) for path in markdown_note_paths(vault_path, ignored_folders)]
 
 
 def read_note_from_vault(title: str, vault_path: Path) -> str:
@@ -26,20 +27,15 @@ def read_note_from_vault(title: str, vault_path: Path) -> str:
         return f"ERROR: failed to read note: {exc}"
 
 
-def search_notes_in_vault(query: str, vault_path: Path) -> list[str]:
+def search_notes_in_vault(query: str, vault_path: Path, ignored_folders: set[str] | None = None) -> list[str]:
     normalized_query = query.strip().lower()
     if not normalized_query:
         return []
 
     results = []
-    for path in vault_path.rglob("*.md"):
-        if not path.is_file():
-            continue
-        try:
-            title = note_name(path, vault_path)
-            content = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
+    for path in markdown_note_paths(vault_path, ignored_folders):
+        title = note_name(path, vault_path)
+        content = path.read_text(encoding="utf-8")
         if normalized_query in title.lower() or normalized_query in content.lower():
             results.append(title)
 
@@ -66,8 +62,8 @@ def rebuild_index(
             connection.execute("DELETE FROM notes_fts")
             connection.executemany(
                 """
-                INSERT INTO notes (path, title, mtime, size_bytes, content_hash, tags, links, indexed_at)
-                VALUES (:path, :title, :mtime, :size_bytes, :content_hash, :tags, :links, :indexed_at)
+                INSERT INTO notes (path, title, mtime, size_bytes, content_hash, tags, links, aliases, indexed_at)
+                VALUES (:path, :title, :mtime, :size_bytes, :content_hash, :tags, :links, :aliases, :indexed_at)
                 """,
                 rows,
             )
@@ -100,8 +96,9 @@ def sync_index(
         connection = connect()
         try:
             ensure_schema(connection)
-            existing_rows = connection.execute("SELECT path, content_hash FROM notes").fetchall()
+            existing_rows = connection.execute("SELECT path, content_hash, tags, links, aliases FROM notes").fetchall()
             existing_hashes = {row["path"]: row["content_hash"] for row in existing_rows}
+            existing_metadata = {row['path']: (row['tags'], row['links'], row['aliases']) for row in existing_rows}
             current_paths = {
                 note_name(path, vault_path) + ".md": path
                 for path in markdown_note_paths(vault_path, ignored_folders)
@@ -118,7 +115,7 @@ def sync_index(
                 if old_hash is None:
                     replace_index_row(connection, row)
                     counts["added"] += 1
-                elif old_hash != row["content_hash"]:
+                elif old_hash != row["content_hash"] or existing_metadata[relative_path] != (row['tags'], row['links'], row['aliases']):
                     replace_index_row(connection, row)
                     counts["updated"] += 1
                 else:
@@ -147,7 +144,7 @@ def get_indexed_note_rows(
             ensure_schema(connection)
             rows = connection.execute(
                 """
-                SELECT path, title, mtime, size_bytes, content_hash, tags, links, indexed_at
+                SELECT path, title, mtime, size_bytes, content_hash, tags, links, aliases, indexed_at
                 FROM notes
                 ORDER BY path
                 """
@@ -159,10 +156,11 @@ def get_indexed_note_rows(
             note = dict(row)
             note["tags"] = json.loads(note["tags"])
             note["links"] = json.loads(note["links"])
+            note["aliases"] = json.loads(note["aliases"])
             notes.append(note)
         return notes
     except sqlite3.Error:
-        return []
+        raise
 
 
 def search_indexed_note_rows(
@@ -176,97 +174,34 @@ def search_indexed_note_rows(
         return []
 
     safe_limit = max(1, min(int(limit), 50))
+    connection = connect()
     try:
-        connection = connect()
+        ensure_schema(connection)
         try:
-            ensure_schema(connection)
             rows = connection.execute(
-                """
-                SELECT title, path
-                FROM notes_fts
-                WHERE notes_fts MATCH ?
-                ORDER BY rank, title
-                LIMIT ?
-                """,
+                "SELECT title, path FROM notes_fts WHERE notes_fts MATCH ? ORDER BY rank, title LIMIT ?",
                 (normalized_query, safe_limit),
             ).fetchall()
-        finally:
-            connection.close()
-        return [dict(row) for row in rows]
-    except (ValueError, sqlite3.Error):
-        return []
+        except sqlite3.OperationalError as exc:
+            # Invalid FTS expressions can still be useful literal search text.
+            if not any(fragment in str(exc).lower() for fragment in ('fts5: syntax', 'unterminated string', 'no such column', 'unknown special query')):
+                raise
+            rows = []
+        results = [dict(row) for row in rows]
+        seen = {row['path'] for row in results}
+        if len(results) < safe_limit:
+            for row in connection.execute("SELECT title, path, content FROM notes_fts ORDER BY title").fetchall():
+                if row['path'] not in seen and (
+                    normalized_query.casefold() in row['title'].casefold()
+                    or normalized_query.casefold() in row['content'].casefold()
+                ):
+                    results.append({'title': row['title'], 'path': row['path']})
+                    seen.add(row['path'])
+                    if len(results) >= safe_limit:
+                        break
+        return results
+    finally:
+        connection.close()
 
 
-def build_note_graph(notes: list[dict[str, object]], include_unresolved: bool = True) -> dict[str, list[dict[str, object]]]:
-    note_ids = {note["title"] for note in notes}
-    nodes = [
-        {
-            "id": note["title"],
-            "path": note["path"],
-            "tags": note["tags"],
-        }
-        for note in notes
-    ]
-    edges = []
-
-    for note in notes:
-        for link in note["links"]:
-            edge = {
-                "source": note["title"],
-                "target": link,
-                "resolved": link in note_ids,
-            }
-            if include_unresolved or edge["resolved"]:
-                edges.append(edge)
-
-    return {
-        "nodes": sorted(nodes, key=lambda node: node["id"]),
-        "edges": sorted(edges, key=lambda edge: (edge["source"], edge["target"])),
-    }
-
-
-def find_missing_links_in_graph(graph: dict[str, list[dict[str, object]]]) -> list[dict[str, object]]:
-    sources_by_target: dict[str, set[str]] = {}
-
-    for edge in graph["edges"]:
-        if not edge["resolved"]:
-            sources_by_target.setdefault(edge["target"], set()).add(edge["source"])
-
-    return [
-        {"target": target, "sources": sorted(sources)}
-        for target, sources in sorted(sources_by_target.items())
-    ]
-
-
-def find_orphan_notes_in_graph(graph: dict[str, list[dict[str, object]]]) -> list[str]:
-    note_ids = {node["id"] for node in graph["nodes"]}
-    connected_ids = set()
-
-    for edge in graph["edges"]:
-        connected_ids.add(edge["source"])
-        connected_ids.add(edge["target"])
-
-    return sorted(note_ids - connected_ids)
-
-
-def system_status(
-    vault_path: Path,
-    index_path: Path,
-    notes: list[dict[str, object]],
-    missing_links: list[dict[str, object]],
-    orphan_notes: list[str],
-    knowledge_graph: dict[str, list[dict[str, object]]],
-    backups: list[dict[str, object]],
-    recent_audit: list[dict[str, object]],
-) -> dict[str, object]:
-    return {
-        "vault_path": str(vault_path),
-        "index_path": str(index_path),
-        "note_count": len(notes),
-        "missing_link_count": len(missing_links),
-        "orphan_note_count": len(orphan_notes),
-        "entity_count": len(knowledge_graph["entities"]),
-        "relation_count": len(knowledge_graph["relations"]),
-        "backup_count": len(backups),
-        "recent_audit": recent_audit,
-    }
+from obsidian_agent.note_graph import resolve_wiki_link, build_note_graph, find_missing_links_in_graph, find_orphan_notes_in_graph

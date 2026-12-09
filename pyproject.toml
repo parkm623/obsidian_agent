@@ -5,12 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "obsidian-agent"
 version = "0.1.0"
-description = "Local MCP server and CLI for managing an Obsidian vault as a personal knowledge system."
+description = "Shared Obsidian project memory and task handoff for local AI clients through MCP and CLI."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
   "fastmcp",
 ]
+
+[project.optional-dependencies]
+desktop = ["websockets>=15,<18"]
 
 [project.scripts]
 obsidian-agent = "server:cli_entry"
@@ -18,3 +21,6 @@ obsidian-agent = "server:cli_entry"
 [tool.setuptools]
 py-modules = ["server"]
 packages = ["obsidian_agent"]
+
+[tool.setuptools.package-data]
+obsidian_agent = ["claude_title_reader.ps1"]

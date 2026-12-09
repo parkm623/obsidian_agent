@@ -4,3 +4,17 @@ __pycache__/
 
 # 로컬 머신 설정 (머신마다 vault 경로가 다름)
 obsidian_agent.toml
+review/browser-companion-probe/
+review/backup-rehearsal-data/
+.test-tmp/
+review/conversation-vault-change/pre-transition/
+review/conversation-vault-change/post-transition/
+review/conversation-vault-change/portable/
+review/vault-organization-change/
+
+# Machine-local recordings, review snapshots, and generated analysis
+/review/
+/.ua/
+/.obsidian-recording-setup/
+/.codex/
+/pilot/config.json
