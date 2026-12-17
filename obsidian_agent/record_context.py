@@ -1,7 +1,8 @@
 """Bounded source-grounded context restored on every input boundary."""
 from obsidian_agent.conversations import _fenced
 from obsidian_agent.record_store import RecordStore
-from obsidian_agent.record_io import atomic, digest, encoded, read_json, recording_lock
+from obsidian_agent.record_io import atomic, digest, encoded, recording_lock
+from obsidian_agent.conversation_catalog import current_messages, read_catalog
 from obsidian_agent.shared_work import WorkStore
 from obsidian_agent.project_home import has_project_note
 from obsidian_agent.message_origin import classify_messages, VERSION
@@ -35,7 +36,7 @@ def build_context(vault, project_id, max_chars=8000):
     with recording_lock(store.vault):
         if not store.registry.get(project_id)['enabled']:
             return dict(text='', revision='', through_sequence=0, state_through_sequence=0, truncated=False, warnings=['recording_stopped'])
-        rows = [store.read(r['record_id'])[0] for r in store.list()]
+        rows = store.verified_rows()
         covered = 0  # Legacy API field; no synthesized state is injected.
         latest = max((r['sequence'] for r in rows), default=0)
         classification = classify_messages(rows)
@@ -51,14 +52,8 @@ def build_context(vault, project_id, max_chars=8000):
         if any(r['source']['kind'] == 'history_import' for r in rows):
             lines.append('과거 대화 가져오기는 검색/화면에서 읽힌 범위만 보존한 자료입니다. 전체 수집 및 서비스 원문 일치는 미검증입니다.')
         truncated = False
-        from obsidian_agent.conversation_view import build_conversations, current_messages
-        lines.append('대화 목록: list_project_conversations(project_id), 이어 읽기: read_project_conversation(project_id, conversation_id, cursor).')
-        manifest_path = store.root / 'views.json'
-        manifest = read_json(manifest_path) if manifest_path.exists() else {}
-        catalog = build_conversations(store, rows, manifest, classification,
-            (store.area/'프로젝트').relative_to(store.vault).as_posix())[2]
-        for c in catalog:
-            c['note_path'] = manifest.get('files', {}).get(c['note_path'], {}).get('actual_path', c['note_path'])
+        lines.append('대화 탐색은 list_project_conversations, 이어 읽기는 read_project_conversation(cursor 사용). 두 도구 모두 view="compact" 권장.')
+        catalog = read_catalog(store, rows, classification)
         catalog_budget = max_chars // 5
         for c in catalog:
             entry = '- ' + c['title'][:80] + ' · ' + c['service'] + ' · ' + c['note_path']

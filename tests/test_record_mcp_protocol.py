@@ -17,7 +17,8 @@ class McpProtocolTests(RecordCase):
         config.write_text('',encoding='utf8')
         env = dict(os.environ, OBSIDIAN_VAULT_PATH=str(self.vault), OBSIDIAN_AGENT_CONFIG=str(config),
                    PYTHONDONTWRITEBYTECODE='1')
-        process = subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve().parents[1] / 'server.py')],
+        server_path = str(Path(__file__).resolve().parents[1] / 'server.py')
+        process = subprocess.Popen([sys.executable, '-B', server_path],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
         output = queue.Queue()
         def reader():
@@ -135,6 +136,31 @@ class McpProtocolTests(RecordCase):
             self.assertEqual(len(linked),1)
             body=(self.vault/linked[0]['note_path']).read_text(encoding='utf8')
             self.assertEqual((body.count('new input'),body.count('new reply')),(1,1))
+
+            compact_keys = {'conversation_id', 'title', 'service', 'message_count',
+                            'last_received_at', 'pending_pair_count', 'missing_bodies'}
+            with self.subTest('compact catalog preserves ordering and counts'):
+                full = call(31, 'list_project_conversations', project_id=pid, view='full')
+                compact = call(32, 'list_project_conversations', project_id=pid, view='compact')
+                self.assertIn('records', full[0])
+                self.assertEqual(compact, [{k: c[k] for k in compact_keys} for c in full])
+            with self.subTest('compact page preserves exact messages and cursor'):
+                compact_page = call(33, 'read_project_conversation', project_id=pid,
+                                    conversation_id=captured['conversation_id'], max_chars=512, view='compact')
+                self.assertEqual(compact_page, dict(page, conversation={k: captured[k] for k in compact_keys}))
+            with self.subTest('MCP and CLI list linked source chats separately'):
+                sources = call(34, 'list_source_conversations', project_id=pid)
+                shared = [c for c in sources if c['title'] == 'shared']
+                self.assertEqual(len({c['source_conversation_id'] for c in shared}), 2)
+                self.assertCountEqual([(c['service'], c['message_count'], c['pending_pair_count']) for c in shared],
+                                      [('Claude', 2, 0), ('other-ai', 0, 1)])
+                for source in sources:
+                    self.assertEqual(set(source), compact_keys - {'conversation_id'} | {'source_conversation_id'})
+                result = subprocess.run(
+                    [sys.executable, '-B', '-X', 'utf8', server_path, 'conversation-sources', '--input', '-'],
+                    input=json.dumps({'project_id': pid}).encode(), capture_output=True, env=env, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual(json.loads(result.stdout), sources)
         finally:
             process.kill()
             process.wait(timeout=5)

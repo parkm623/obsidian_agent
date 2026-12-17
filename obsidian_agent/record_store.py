@@ -41,20 +41,35 @@ class RecordStore:
             raise ValueError('Receipt identity mismatch')
         return row
 
-    def read(self, record_id):
+    @staticmethod
+    def _validate_record_id(record_id):
         if not isinstance(record_id, str) or not re.fullmatch(r'[a-f0-9]{32,64}', record_id):
             raise ValueError('Invalid record ID')
+
+    def read(self, record_id):
+        self._validate_record_id(record_id)
         receipt = self._path('receipts/' + record_id + '.json')
         if not receipt.exists():
             raise ValueError('Record not found')
         row = self._receipt(receipt)
+        return row, self._read_raw(row)
+
+    def _read_raw(self, row):
         raw_path = self._path('raw/' + row['raw_sha256'] + '.json')
         if raw_path.relative_to(self.vault).as_posix() != row['raw_path']:
             raise ValueError('Raw path mismatch')
         raw = raw_path.read_bytes()
         if digest(raw) != row['raw_sha256']:
             raise ValueError('Raw integrity mismatch')
-        return row, raw
+        return raw
+
+    def verified_rows(self):
+        """Validate every immutable receipt and its raw bytes once per lookup."""
+        rows = self.list()
+        for row in rows:
+            self._validate_record_id(row['record_id'])
+            self._read_raw(row)
+        return rows
 
     def _publish_receipt(self, receipt):
         atomic(self._path('receipts/' + receipt['record_id'] + '.json'), encoded(receipt))
