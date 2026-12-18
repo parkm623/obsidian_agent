@@ -1,19 +1,29 @@
-"""Stage and check group settings for a connected Drive job. The plugin handles network access."""
+"""Stage groups and fixed numbers for a connected Drive job. The plugin handles network access."""
 import argparse
 import json
 from datetime import datetime
 from pathlib import Path
 
+from obsidian_agent import display_numbers
 from obsidian_agent.drive_backup import _identifier, load_policy
-from obsidian_agent.group_backup import _backup_bytes, _backup_path, preview_group_restore
+from obsidian_agent.group_backup import _backup_path, _counts, _snapshot_bytes, preview_group_restore
 from obsidian_agent.project_groups import ProjectGroups
 from obsidian_agent.record_io import atomic, checked, digest, encoded, guarded_atomic, now, read_json, recording_lock
+
+
+def _result(snapshot, raw, **details):
+    # Report coverage from the staged bytes. Keep the historical receipt key and target format.
+    saved = json.loads(raw) if raw is not None else {}
+    return dict(snapshot, **_counts(saved.get('settings'), saved.get('display_numbers')), **details)
 
 
 class GroupDrive:
     """One vault-wide JSON in the explicitly authorized automation and folder."""
 
-    def __init__(self, vault, automation_id, folder_id):
+    def __init__(self, vault, automation_id, folder_id, *, include_numbers=True):
+        if type(include_numbers) is not bool:
+            raise ValueError('include_numbers must be a boolean')
+        self.include_numbers = include_numbers
         self.groups = ProjectGroups(vault)
         self.vault = self.groups.vault
         self.target = dict(automation_id=_identifier(automation_id), folder_id=_identifier(folder_id))
@@ -24,10 +34,11 @@ class GroupDrive:
             return dict(action='skipped', reason='no_active_policy'), None
         if any(policy[key] != value for key, value in self.target.items()):
             return dict(action='skipped', reason='target_mismatch'), None
-        # A registry emptied by deleting the last group is a valid new snapshot.
-        if not checked(self.vault, self.groups.path).exists():
+        # Numbers can precede the first group. An explicitly emptied group registry also matters.
+        if not checked(self.vault, self.groups.path).exists() and not (
+                self.include_numbers and display_numbers._path(self.vault).exists()):
             return dict(action='skipped', reason='no_settings'), None
-        raw = _backup_bytes(self.groups._load())
+        raw = _snapshot_bytes(self.groups, include_numbers=self.include_numbers)
         sha = digest(raw)
         return dict(**self.target, name=f'obsidian-group-settings-{sha}.json', size=len(raw), sha256=sha), raw
 
@@ -51,14 +62,14 @@ class GroupDrive:
         """Historical evidence for this exact snapshot and target, never a live Drive check."""
         snapshot, raw = self._snapshot()
         if raw is None:
-            return dict(snapshot, verified=False)
-        return dict(snapshot, **self._evidence(snapshot))
+            return _result(snapshot, raw, verified=False)
+        return _result(snapshot, raw, **self._evidence(snapshot))
 
     def prepare(self, work):
         # No lock or vault write here. Recheck this snapshot immediately before upload.
         snapshot, raw = self._snapshot()
         if raw is None:
-            return snapshot
+            return _result(snapshot, raw)
         evidence = self._evidence(snapshot)
         path = _backup_path(self.vault, Path(work) / snapshot['name'])
         if path.parent.exists():
@@ -67,7 +78,7 @@ class GroupDrive:
         guarded_atomic(path, raw, expected=None, backup_dir=path.parent)
         # Keep the target binding out of the exported JSON.
         guarded_atomic(path.parent / 'target.json', encoded(snapshot), expected=None, backup_dir=path.parent)
-        return dict(snapshot, action='lookup', path=str(path), previous_file_id=evidence['previous_file_id'])
+        return _result(snapshot, raw, action='lookup', path=str(path), previous_file_id=evidence['previous_file_id'])
 
     def _staged(self, work):
         snapshot, raw = self._snapshot()
@@ -77,20 +88,20 @@ class GroupDrive:
         target = checked(path.parent, path.parent / 'target.json')
         if (not path.is_file() or path.read_bytes() != raw
                 or not target.is_file() or target.read_bytes() != encoded(snapshot)):
-            raise ValueError('Group settings, target or staged file changed. Prepare a fresh backup')
-        return snapshot, path
+            raise ValueError('Group settings, fixed numbers, target or staged file changed. Prepare a fresh backup')
+        return snapshot, path, raw
 
     def check(self, work, missing_file_id=None):
         """Call only after the plugin finds no matching file, including uncertain uploads."""
         with recording_lock(self.vault):
-            snapshot, path = self._staged(work)
+            snapshot, path, raw = self._staged(work)
             if self._evidence(snapshot)['previous_file_id'] != missing_file_id:
                 raise ValueError('Recheck the existing Drive file before uploading another copy')
-            return dict(snapshot, action='upload', path=str(path))
+            return _result(snapshot, raw, action='upload', path=str(path))
 
     def verify(self, work, downloaded, *, file_id, parent_id, name, size):
         """The caller supplies the plugin's actual metadata and raw download, never a URL."""
-        snapshot, path = self._staged(work)
+        snapshot, path, raw = self._staged(work)
         _identifier(file_id)
         if (parent_id != snapshot['folder_id'] or name != snapshot['name']
                 or type(size) is not int or size != snapshot['size']):
@@ -109,8 +120,8 @@ class GroupDrive:
             receipt = dict(schema=1, snapshot=snapshot, file_id=file_id, verified_at=now(),
                            download_hash_verified=True, restore_preview_verified=True)
             atomic(self._receipt(snapshot), encoded(receipt))
-        return dict(snapshot, action='verified', file_id=file_id, verified_at=receipt['verified_at'],
-                    warnings=sorted({w['status'] for w in preview['warnings']}))
+        return _result(snapshot, raw, action='verified', file_id=file_id, verified_at=receipt['verified_at'],
+                       warnings=sorted({w['status'] for w in preview['warnings']}))
 
 
 def main():
@@ -118,6 +129,9 @@ def main():
     parser.add_argument('vault')
     parser.add_argument('--automation-id', required=True)
     parser.add_argument('--folder-id', required=True)
+    # A scheduled command created before v2 may explicitly prohibit uploading the number map.
+    parser.add_argument('--include-numbers', action='store_true',
+                        help='Include assigned and reserved IDs and numbers for an authorized combined backup')
     actions = parser.add_subparsers(dest='action', required=True)
     actions.add_parser('status')
     actions.add_parser('prepare').add_argument('work')
@@ -132,7 +146,8 @@ def main():
     verify.add_argument('--name', required=True)
     verify.add_argument('--size', type=int, required=True)
     args = vars(parser.parse_args())
-    job = GroupDrive(args.pop('vault'), args.pop('automation_id'), args.pop('folder_id'))
+    job = GroupDrive(args.pop('vault'), args.pop('automation_id'), args.pop('folder_id'),
+                     include_numbers=args.pop('include_numbers'))
     result = getattr(job, args.pop('action'))(**args)
     print(json.dumps(result))
 

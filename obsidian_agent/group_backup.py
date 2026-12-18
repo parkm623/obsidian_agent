@@ -1,12 +1,14 @@
-"""Export and replace only the group registry, never project records or Drive policy."""
+"""Portable group settings and reserved display numbers, separate from project records."""
 import json
 import re
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
+from obsidian_agent import display_numbers
 from obsidian_agent.conversation_access import source_snapshot
-from obsidian_agent.project_groups import ProjectGroups, _revision, _validate, chat_reference, commit_settings
-from obsidian_agent.record_io import checked, digest, encoded, guarded_atomic, recording_lock
+from obsidian_agent.project_groups import ProjectGroups, _revision, _validate, chat_reference
+from obsidian_agent.record_io import atomic, checked, digest, encoded, guarded_atomic, recording_lock
 
 
 _FORMAT = 'obsidian-agent/project-groups'
@@ -29,27 +31,69 @@ def _backup_path(vault, value, *, reading=False):
     return path
 
 
-def _counts(settings):
-    return dict(group_count=len(settings['groups']), default_count=len(settings['defaults']))
+def _counts(settings, numbers):
+    return dict(groups_included=settings is not None, numbers_included=numbers is not None,
+                group_count=len(settings['groups']) if settings else 0,
+                default_count=len(settings['defaults']) if settings else 0,
+                project_number_count=len(numbers['projects']) if numbers else 0,
+                chat_number_count=sum(map(len, numbers['chats'].values())) if numbers else 0)
 
 
-def _backup_bytes(settings):
-    return encoded(dict(format=_FORMAT, version=1, settings=settings, sha256=digest(encoded(settings))))
+def _backup_bytes(settings, numbers=None):
+    if numbers is None:
+        return encoded(dict(format=_FORMAT, version=1, settings=settings, sha256=digest(encoded(settings))))
+    payload = dict(settings=settings, display_numbers=numbers)
+    return encoded(dict(format=_FORMAT, version=2, **payload, sha256=digest(encoded(payload))))
 
 
-def _write_new(path, settings):
+def _write_new(path, raw):
     if path.exists():
         raise ValueError('Select a new JSON file. Existing files cannot be overwritten')
-    raw = _backup_bytes(settings)
     # expected=None also refuses a file created between the existence check and publication.
     guarded_atomic(path, raw, expected=None, backup_dir=path.parent)
-    return dict(path=str(path), sha256=digest(raw), **_counts(settings))
+    return str(path)
 
 
-def export_group_settings(vault, destination: str) -> dict:
-    """Export only group names, IDs, selections, identity pins and defaults."""
+def _optional_bytes(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _snapshot_bytes(groups, include_numbers=True):
+    """Take the same read-only snapshot for export and Drive, without allocating numbers."""
+    group_path = checked(groups.vault, groups.path)
+    group_raw = _optional_bytes(group_path)
+    number_raw = None
+    if include_numbers:
+        number_path = display_numbers._path(groups.vault)
+        number_raw = _optional_bytes(number_path)
+    settings = numbers = None
+    if group_raw is not None:
+        settings = _decode(group_raw)
+        _validate(settings)
+    if number_raw is not None:
+        numbers = _decode(number_raw)
+        display_numbers.validate_numbers(numbers)
+    elif settings is None:
+        settings = dict(schema=1, groups=[], defaults={})
+    if (_optional_bytes(group_path) != group_raw
+            or include_numbers and _optional_bytes(number_path) != number_raw):
+        raise ValueError('Group settings or numbers changed during export. Retry the snapshot')
+    return _backup_bytes(settings, numbers)
+
+
+def export_group_settings(vault, destination: str, include_numbers=True) -> dict:
+    """Export both registries by default. A group-only v1 file remains available."""
+    if type(include_numbers) is not bool:
+        raise ValueError('include_numbers must be a boolean')
     groups = ProjectGroups(vault)
-    return _write_new(_backup_path(groups.vault, destination), groups._load())
+    path = _backup_path(groups.vault, destination)
+    raw = _snapshot_bytes(groups, include_numbers)
+    saved = _decode(raw)
+    return dict(path=_write_new(path, raw), sha256=digest(raw), version=saved['version'],
+                **_counts(saved['settings'], saved.get('display_numbers')))
 
 
 def _decode(raw):
@@ -66,30 +110,53 @@ def _read_backup(path):
     # Validate and bind the preview to the same bytes, even if the path changes.
     raw = path.read_bytes()
     saved = _decode(raw)
-    if (not isinstance(saved, dict) or set(saved) != {'format', 'version', 'settings', 'sha256'}
-            or saved['format'] != _FORMAT or type(saved['version']) is not int or saved['version'] != 1):
+    if (not isinstance(saved, dict) or saved.get('format') != _FORMAT
+            or type(saved.get('version')) is not int or saved['version'] not in (1, 2)):
         raise ValueError('Unsupported group settings backup format')
+    combined = saved['version'] == 2
+    fields = {'format', 'version', 'settings', 'sha256'}
+    if combined:
+        fields.add('display_numbers')
+    if set(saved) != fields:
+        raise ValueError('Unexpected settings backup fields')
     settings = saved['settings']
-    if saved['sha256'] != digest(encoded(settings)):
+    numbers = saved.get('display_numbers')
+    payload = dict(settings=settings, display_numbers=numbers) if combined else settings
+    if saved['sha256'] != digest(encoded(payload)):
         raise ValueError('Group settings backup checksum mismatch')
-    _validate(settings)
-    return settings, digest(raw)
+    if combined:
+        display_numbers.validate_numbers(numbers)
+    if not combined or settings is not None:
+        _validate(settings)
+    return settings, numbers, digest(raw)
 
 
-def _current_settings(groups):
-    """Only malformed local JSON may be recovered. Path and I/O errors still abort."""
-    path = checked(groups.vault, groups.path)
-    empty = dict(schema=1, groups=[], defaults={})
-    try:
-        raw = path.read_bytes()
-    except FileNotFoundError:
-        return empty, None
-    try:
-        data = _decode(raw)
-        _validate(data)
-    except (ValueError, RecursionError):
-        return empty, raw
-    return data, None
+@dataclass
+class _Local:
+    path: Path
+    raw: bytes | None
+    data: dict | None
+
+    @property
+    def damaged(self):
+        return self.raw is not None and self.data is None
+
+    @property
+    def sha(self):
+        return digest(self.raw) if self.raw is not None else None
+
+
+def _current(path, validate):
+    """I/O errors abort. Malformed files can be preserved and replaced after preview."""
+    raw = _optional_bytes(path)
+    data = None
+    if raw is not None:
+        try:
+            data = _decode(raw)
+            validate(data)
+        except (ValueError, RecursionError):
+            data = None
+    return _Local(path, raw, data)
 
 
 def _summary(group):
@@ -162,59 +229,147 @@ def _check_sources(vault, settings, registrations):
     return warnings, versions
 
 
+def _merge_numbers(local, incoming):
+    """Extend compatible prefixes. Never reassign a number, even for a retired ID."""
+    if incoming is None:
+        return None, None, []
+    local = local or display_numbers.number_registry({}, {})
+    conflicts = []
+    additions = []
+    counts = dict(added_project_count=0, added_chat_count=0, retained_project_count=0, retained_chat_count=0)
+
+    def merge(current, saved, pid=None):
+        kind = 'project' if pid is None else 'chat'
+        owners = {value: key for key, value in current.items()}
+        counts['retained_' + kind + '_count'] += len(current.keys() - saved.keys())
+        for key, number in saved.items():
+            ref = dict(project_id=key) if pid is None else dict(project_id=pid, source_conversation_id=key)
+            if current.get(key, number) != number or owners.get(number, key) != key:
+                conflicts.append(dict(status='number_conflict', kind=kind, **ref, backup_number=number,
+                                      current_number=current.get(key), current_owner=owners.get(number)))
+            elif key not in current:
+                counts['added_' + kind + '_count'] += 1
+                additions.append(dict(**ref, number=number))
+        return {**current, **saved}
+
+    projects = merge(local['projects'], incoming['projects'])
+    chats = {pid: merge(local['chats'].get(pid, {}), incoming['chats'].get(pid, {}), pid)
+             for pid in projects}
+    merged = None if conflicts else display_numbers.number_registry(projects, chats)
+    return merged, dict(**counts, additions=additions), conflicts
+
+
+@dataclass
+class _Restore:
+    report: dict
+    source: Path
+    registrations: list
+    current: _Local | None
+    numbers: _Local | None
+    incoming: dict | None
+    merged: dict | None
+
+
 def _prepare(groups, source):
     path = _backup_path(groups.vault, source, reading=True)
-    incoming, sha256 = _read_backup(path)
-    current, damaged = _current_settings(groups)
+    incoming, numbers, sha256 = _read_backup(path)
+    current = (_current(checked(groups.vault, groups.path), _validate) if incoming is not None else None)
+    local = (_current(display_numbers._path(groups.vault), display_numbers.validate_numbers)
+             if numbers is not None else None)
+    merged, number_changes, conflicts = _merge_numbers(local.data if local else None, numbers)
     registrations = groups.registry.list()
-    warnings, versions = _check_sources(groups.vault, incoming, registrations)
-    blockers = [w for w in warnings if w['status'] != 'project_stopped']
-    if damaged is not None:
-        warnings.append(dict(status='current_settings_invalid', sha256=digest(damaged), action='replace_all'))
-    changes, details = _changes(current, incoming)
-    token = digest(encoded([str(groups.vault), str(path), sha256, current, registrations, warnings, versions]))
+    empty = dict(schema=1, groups=[], defaults={})
+    warnings, versions = _check_sources(groups.vault, incoming or empty, registrations)
+    blockers = [w for w in warnings if w['status'] != 'project_stopped'] + conflicts
+    for state, code in ((current, 'current_settings_invalid'), (local, 'current_numbers_invalid')):
+        if state and state.damaged:
+            warnings.append(dict(status=code, sha256=state.sha, action='replace_all'))
+    changes, details = _changes(current.data if current and current.data else empty, incoming or empty)
+    fingerprints = [item.sha if item else None for item in (current, local)]
+    token = digest(encoded([str(groups.vault), str(path), sha256, fingerprints, registrations, warnings, versions]))
     report = dict(can_restore=not blockers, preview_token=token, sha256=sha256, warnings=warnings,
-                  blockers=blockers, changes=changes, group_changes=details, **_counts(incoming))
-    return report, current, incoming, registrations, damaged
+                  blockers=blockers, changes=changes, group_changes=details, number_changes=number_changes,
+                  **_counts(incoming, numbers))
+    return _Restore(report, path, registrations, current, local, incoming, merged)
 
 
 def preview_group_restore(vault, source: str) -> dict:
-    """Preview the complete replacement without creating any files or registrations."""
-    return _prepare(ProjectGroups(vault), source)[0]
+    """Preview group replacement, preserved reservations and number conflicts without writing."""
+    return _prepare(ProjectGroups(vault), source).report
 
 
-def _recover_damaged(groups, damaged, incoming, registrations):
-    """A malformed registry cannot go through commit_settings' normal JSON comparison."""
-    with recording_lock(groups.vault):
-        path = checked(groups.vault, groups.path)
-        if not path.exists() or path.read_bytes() != damaged or groups.registry.list() != registrations:
-            raise ValueError('Settings or project registrations changed. Preview again')
-        backup = checked(groups.vault, groups.vault / _ROLLBACK_DIR / (uuid.uuid4().hex + '.damaged'))
-        guarded_atomic(backup, damaged, expected=None, backup_dir=backup.parent)
-        groups._save(incoming)
-        return str(backup)
+def _recovery_copy(vault, raw, suffix):
+    path = checked(vault, vault / _ROLLBACK_DIR / (uuid.uuid4().hex + suffix))
+    return _write_new(path, raw)
+
+
+def _save_previous(vault, plan):
+    rollback = None
+    damaged = {}
+    for state, name in ((plan.current, 'damaged_path'), (plan.numbers, 'damaged_numbers_path')):
+        damaged[name] = (_recovery_copy(vault, state.raw, '.damaged') if state and state.damaged else None)
+    groups = plan.current.data if plan.current else None
+    numbers = plan.numbers.data if plan.numbers else None
+    if groups is not None or numbers is not None:
+        if groups is None and plan.current and plan.current.raw is None:
+            # No previous group file. Undo should remove groups introduced by this restore.
+            groups = dict(schema=1, groups=[], defaults={})
+        rollback = _recovery_copy(vault, _backup_bytes(groups, numbers), '.json')
+    return dict(rollback_path=rollback, **damaged)
+
+
+def _check_unchanged(groups, plan):
+    if groups.registry.list() != plan.registrations:
+        raise ValueError('Project registrations changed. Preview again')
+    for state in (plan.current, plan.numbers):
+        if state and _optional_bytes(checked(groups.vault, state.path)) != state.raw:
+            raise ValueError('Settings or numbers changed. Preview again')
+    source = _backup_path(groups.vault, plan.source, reading=True)
+    if digest(source.read_bytes()) != plan.report['sha256']:
+        raise ValueError('Backup changed. Preview again')
+
+
+def _publish(groups, plan):
+    """Write reservations first. Never widen a group if publishing numbers fails."""
+    state = plan.numbers
+    replacement = encoded(plan.merged) if state and state.data != plan.merged else None
+    if replacement is not None:
+        atomic(state.path, replacement)
+    try:
+        if plan.incoming is not None:
+            groups._save(plan.incoming)
+    except Exception:
+        if replacement is not None:
+            # Undo our own write only. A separate editor's newer data must survive.
+            if _optional_bytes(checked(groups.vault, state.path)) != replacement:
+                raise ValueError('Number file changed during restore. Review the safety copies')
+            if state.raw is None:
+                state.path.unlink()
+            else:
+                atomic(state.path, state.raw)
+        raise
 
 
 def restore_group_settings(vault, source: str, preview_token: str) -> dict:
-    """Recheck the preview, retain a recovery copy, and publish the entire replacement."""
+    """Revalidate the preview, save recovery copies, then publish under one writer lock."""
     groups = ProjectGroups(vault)
-    report, current, incoming, registrations, damaged = _prepare(groups, source)
+    plan = _prepare(groups, source)
+    report = plan.report
     if not report['can_restore']:
-        raise ValueError('Group restore blocked. Resolve missing or changed sources and preview again')
+        raise ValueError('Restore blocked. Check group sources and number conflicts')
     if preview_token != report['preview_token']:
         raise ValueError('Group restore preview expired. Preview the replacement again')
 
     # Never resurrect a previously issued page cursor or search hit, even on undo.
-    for group in incoming['groups']:
-        group['version'] = uuid.uuid4().int
-        group['revision'] = _revision(group)
-    rollback = damaged_path = None
-    if damaged is not None:
-        damaged_path = _recover_damaged(groups, damaged, incoming, registrations)
-    else:
-        if groups.path.exists():
-            path = checked(groups.vault, groups.vault / _ROLLBACK_DIR / (uuid.uuid4().hex + '.json'))
-            rollback = _write_new(path, current)['path']
-        commit_settings(groups, current, incoming, registrations)
-    return dict(restored=True, rollback_path=rollback, damaged_path=damaged_path,
-                warnings=report['warnings'], **_counts(incoming))
+    if plan.incoming is not None:
+        for group in plan.incoming['groups']:
+            group['version'] = uuid.uuid4().int
+            group['revision'] = _revision(group)
+    with recording_lock(groups.vault):
+        _check_unchanged(groups, plan)
+        copies = _save_previous(groups.vault, plan)
+        # Editors outside the recording service do not participate in its lock.
+        _check_unchanged(groups, plan)
+        _publish(groups, plan)
+    return dict(restored=True, numbers_restored=plan.merged is not None, **copies,
+                warnings=report['warnings'], **_counts(plan.incoming, plan.merged))

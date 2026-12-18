@@ -15,6 +15,8 @@ ALIASES = {
     'chat-register': 'register_chat_project',
     'chat-history-import': 'import_chat_history', 'chat-history-list': 'list_imported_chat_history',
     'record-status': 'get_recording_status', 'record-projects': 'list_recording_projects',
+    'capture-status': 'get_capture_status', 'capture-verify': 'verify_chat_capture',
+    'capture-note': 'refresh_capture_note',
     'drive-backup-targets': 'list_drive_backup_targets',
     'record-list': 'list_records', 'record-read': 'read_record', 'record-import': 'import_project_records',
     'conversation-list': 'list_project_conversations', 'conversation-read': 'read_project_conversation',

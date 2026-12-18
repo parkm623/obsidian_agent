@@ -27,6 +27,11 @@ def read_numbers(vault):
         data = read_json(_path(vault))
     except FileNotFoundError:
         return {}, {}
+    return validate_numbers(data)
+
+
+def validate_numbers(data):
+    """Validate both local registries and a registry embedded in a settings backup."""
     if (not isinstance(data, dict) or set(data) != {'schema', 'projects', 'chats', 'sha256'}
             or type(data['schema']) is not int or data['schema'] != 1):
         raise ValueError('Invalid display number registry')
@@ -36,6 +41,12 @@ def read_numbers(vault):
             or digest(encoded([projects, chats])) != data['sha256']):
         raise ValueError('Invalid display number mapping')
     return projects, chats
+
+
+def number_registry(projects, chats):
+    data = dict(schema=1, projects=projects, chats=chats, sha256=digest(encoded([projects, chats])))
+    validate_numbers(data)
+    return data
 
 
 def _source_order(rows):
@@ -92,7 +103,7 @@ def assign_numbers(vault, registrations, sources_by_project):
                     chats[pid][cid] = len(chats[pid]) + 1
                     changed = True
         if changed:
-            data = dict(schema=1, projects=projects, chats=chats, sha256=digest(encoded([projects, chats])))
+            data = number_registry(projects, chats)
             atomic(_path(registry.vault), encoded(data))
         return projects, chats
 

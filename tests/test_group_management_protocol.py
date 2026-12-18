@@ -11,6 +11,7 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from obsidian_agent.display_numbers import numbered_sources, read_numbers
 from obsidian_agent.project_groups import ProjectGroups
 from tests.record_helpers import RecordCase
 
@@ -29,6 +30,12 @@ class GroupManagementProtocolTests(RecordCase):
         self.gid = group['group_id']
         self.groups.set_default(self.pid, self.gid)
         self.backup = self.root / '그룹 설정.json'
+
+    def number_chat(self):
+        src = self.source()
+        self.store.append(b'{}', src)
+        chat, = numbered_sources(self.vault, self.pid)
+        return chat['source_conversation_id']
 
     def rename_in_note(self, result):
         self.assertEqual(result['note_path'], '프로젝트 그룹/그룹 관리.md')
@@ -82,6 +89,25 @@ class GroupManagementProtocolTests(RecordCase):
             self.assertTrue(result['restored'], result)
             self.check_group('업무')
 
+            cid = self.number_chat()
+            legacy = str(self.root / 'legacy.json')
+            rejected = await session.call_tool('export_group_settings',
+                                               dict(destination=legacy, include_numbers='false'))
+            self.assertTrue(rejected.isError)
+            self.assertFalse(Path(legacy).exists())
+            self.assertFalse((await call('export_group_settings', destination=legacy,
+                                         include_numbers=False))['numbers_included'])
+            combined = str(self.root / 'combined.json')
+            bundle = await call('export_group_settings', destination=combined)
+            self.assertEqual(bundle['chat_number_count'], 1)
+            (self.vault / '.obsidian_agent/display-numbers.json').unlink()
+            plan = await call('preview_group_restore', source=combined)
+            self.assertTrue(plan['numbers_included'])
+            self.assertEqual(plan['number_changes']['added_chat_count'], 1)
+            restored = await call('restore_group_settings', source=combined, preview_token=plan['preview_token'])
+            self.assertTrue(restored['numbers_restored'])
+            self.assertEqual(read_numbers(self.vault), ({self.pid: 1}, {self.pid: {cid: 1}}))
+
     def test_cli_accepts_preview_tokens_across_processes(self):
         def run(command, **args):
             result = subprocess.run([sys.executable, *self.args, command, '--input', '-'], env=self.env,
@@ -89,15 +115,19 @@ class GroupManagementProtocolTests(RecordCase):
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             return json.loads(result.stdout)
 
+        cid = self.number_chat()
         exported = run('group-export', destination=str(self.backup))
+        self.assertTrue(exported['numbers_included'])
         self.rename_in_note(run('group-note'))
         edit = run('group-note-preview')
         self.assertTrue(edit['can_apply'], edit)
         self.check_group('업무')
         self.assertTrue(run('group-note-apply', preview_token=edit['preview_token'])['applied'])
+        (self.vault / '.obsidian_agent/display-numbers.json').unlink()
         restore = run('group-restore-preview', source=exported['path'])
         self.assertTrue(restore['can_restore'], restore)
         self.check_group('새 이름')
         result = run('group-restore', source=exported['path'], preview_token=restore['preview_token'])
         self.assertTrue(result['restored'], result)
+        self.assertEqual(read_numbers(self.vault), ({self.pid: 1}, {self.pid: {cid: 1}}))
         self.check_group('업무')

@@ -70,6 +70,7 @@ MCP로 연결한 뒤 `get_system_status`에서 실제 vault를 확인합니다. 
 | MCP Chat 입력 저장·맥락 조회 / 답변 저장 | `sync_project_chat`, `save_project_reply` |
 | 프로젝트 선택·중지·재개 | `register_recording_project`, `set_project_recording` |
 | 저장 상태와 등록 목록 | `get_recording_status`, `list_recording_projects` |
+| 채팅별 자동 저장 상태·누락 대조·상태 노트 | `get_capture_status`, `verify_chat_capture`, `refresh_capture_note` |
 | 원문 읽기·명시적 가져오기 | `list_records`, `read_record`, `import_project_records` |
 | 대화 목록·원본 채팅 구분·이어 읽기·일반 Markdown 내보내기 | `list_project_conversations`, `list_source_conversations`, `read_project_conversation`, `export_project_conversations` |
 | Claude 내보내기 미리보기·선택 가져오기 | `preview_claude_export`, `import_selected_claude_records` |
@@ -80,6 +81,27 @@ MCP로 연결한 뒤 `get_system_status`에서 실제 vault를 확인합니다. 
 | 기존 파일럿 전환 | `preview_record_migration`, `apply_record_migration` |
 
 CLI는 같은 서비스에 UTF-8 JSON 인자를 전달합니다. 예: `python server.py record-register --input project.json`. 전체 명령은 `python server.py --help`에서 확인합니다. [사용 안내](docs/recording.md) · [AI 작업 규칙](docs/agent-workflow.md).
+
+### 자동 저장 상태와 누락 확인
+
+“1번 프로젝트의 자동 저장 상태를 확인해 줘”라고 요청하면 마지막 저장 시각과 대기 이벤트, 원문 대조 전 문답, 본문 미수신, 첨부 전용 발화, 노트 반영 상태를 원본 채팅별로 확인할 수 있습니다. 하나의 노트에 연결된 채팅도 따로 집계합니다. 등록된 프로젝트 하나를 대상으로 하므로 그룹으로 한정한 질문에는 사용하지 않습니다.
+
+| 요청 | MCP | CLI |
+|---|---|---|
+| 등록된 프로젝트의 수신 기록과 대기열 점검 | `get_capture_status(project_id)` | `capture-status` |
+| 실제로 확인한 발화 구간과 대조 | `verify_chat_capture(project_id, source_conversation_id, chat_id, messages)` | `capture-verify` |
+| Obsidian에 점검 결과를 생성하거나 갱신 | `refresh_capture_note(project_id)` | `capture-note` |
+
+조회와 대조는 파일을 쓰지 않습니다. `capture-note`는 요청한 시점의 결과를 **저장 상태/프로젝트명.md**에 기록합니다. 표에는 이미 발급된 고정 번호를 쓰며, 번호가 없으면 채팅 ID 앞부분을 표시합니다. 자동 생성 영역을 직접 편집한 경우 덮어쓰기를 중단하며 아래의 ‘내 메모’는 보존합니다. 이 노트는 기존 프로젝트 백업 ZIP 범위 밖에 있습니다.
+
+| 표시 | 판단 근거 |
+|---|---|
+| 수신분 저장 | 수신한 발화와 생성된 노트를 확인했습니다. 전체 서비스 기록과 첨부 원본은 별도 확인이 필요합니다. |
+| 반영 대기 | 아직 저장하지 않은 이벤트, 이미 저장하고 대기열에 남은 재처리 항목, 노트 갱신 대기를 나눠 표시합니다. |
+| 대조 전 | 전달받은 본문 또는 연속성을 확인하지 못한 발췌가 있습니다. |
+| 점검 필요 | 본문 미수신, 노트 충돌, 읽을 수 없는 대기 파일, 원문 손상 등 근거가 있는 항목을 표시합니다. |
+
+마지막 수신 이후 시간이 지났거나 마지막 발화가 질문이라는 이유로 누락을 판정하지 않습니다. `missing_details`에 본문을 받지 못한 이벤트의 역할·사유·기록 ID가 있습니다. 실제 유실 여부는 원본과 대조해야 합니다. [대조 방법과 재처리 기준](docs/daily-chat.md#저장-상태와-원문-대조)을 참고하세요.
 
 ### 대화 탐색
 
@@ -101,7 +123,7 @@ Claude와 Codex의 프로젝트 구성이 달라도 등록된 프로젝트에서
 
 **고정 번호**는 프로젝트 번호와 그 안의 채팅 번호를 함께 씁니다. `1-8`은 1번 프로젝트의 8번 원본 채팅입니다. 다른 프로젝트의 8번과 구분하려면 두 번호를 함께 알려 주세요. 같은 Vault를 연결한 Claude와 Codex에서 이 번호를 공유합니다.
 
-첫 조회 또는 관리 노트 갱신 때 프로젝트는 등록 순서대로, 채팅은 프로젝트별로 번호를 배정합니다. 새 항목은 다음 빈 번호를 받습니다. 제목, 마지막 수신일, 표시 순서가 달라져도 기존 번호는 유지하며 사라진 번호를 재사용하지 않습니다. `.obsidian_agent/display-numbers.json`에는 ID와 번호 대응표 및 검증값만 기록합니다. PC를 옮길 때는 번호를 유지할 수 있도록 이 파일을 포함해 Vault를 보존하세요.
+첫 조회 또는 관리 노트 갱신 때 프로젝트는 등록 순서대로, 채팅은 프로젝트별로 번호를 배정합니다. 새 항목은 다음 빈 번호를 받습니다. 제목, 마지막 수신일, 표시 순서가 달라져도 기존 번호는 유지하며 사라진 번호를 재사용하지 않습니다. `.obsidian_agent/display-numbers.json`에는 ID와 번호 대응표 및 검증값만 기록합니다. 새 PC에서는 프로젝트와 원문을 복원한 뒤 **첫 목록 조회 전에** [그룹 설정과 고정 번호를 함께 복원](#그룹-설정-백업과-복원)하세요.
 
 1. `list_recording_projects`로 등록된 프로젝트를 확인합니다. 개별 채팅은 `list_source_conversations(project_id)`에서 제목과 서비스를 확인하고 해당 프로젝트의 `source_conversation_id`를 선택합니다.
 2. `create_project_group`에 아래 형식으로 인자를 전달합니다. CLI에서는 실제 ID로 바꾼 JSON을 UTF-8로 저장하고 `python server.py group-create --input group.json`을 실행합니다.
@@ -176,24 +198,33 @@ ID를 직접 입력하는 방식은 한 번에 그룹당 한 프로젝트를 추
 
 ### 그룹 설정 백업과 복원
 
-기존 `obsidian-drive` 예약은 프로젝트 ZIP과 별개로 저장된 그룹 설정을 확인합니다. 첫 그룹을 저장하기 전에는 업로드를 건너뜁니다. 승인된 폴더에서 같은 내용의 JSON을 발견하면 재검증하고 중복 업로드를 피합니다. 내려받은 파일의 해시와 복원 미리보기 결과를 확인해야 검증 기록을 남깁니다. 채팅 목록, 고정 번호 파일과 관리 노트는 그룹 백업에서 제외됩니다. [자동 백업 절차와 상태 확인](docs/google-drive-backup.md#그룹-설정-자동-백업)을 참고하세요.
+“그룹 설정과 고정 번호를 한 파일로 백업해 줘”라고 요청합니다. 수동 내보내기는 번호표가 있을 때 **그룹 설정과 고정 번호를 하나의 JSON 파일**로 저장합니다. 기존 프로젝트별 대화 ZIP은 별도로 보존하세요. 통합 백업으로 프로젝트를 새로 등록하거나 대화 본문을 복원할 수는 없습니다.
 
-**그룹 설정은 별도 JSON 파일로 백업합니다.** 그룹 이름, 그룹·프로젝트 ID, 전체 또는 개별 채팅 선택, 원본 식별 정보, 기본 그룹이 포함됩니다. 대화 본문, 개인 메모, 프로젝트 등록과 Drive 설정은 포함되지 않습니다. 백업 파일은 Vault 밖의 새 경로에 저장합니다.
+| 백업에 담기는 정보 | 범위 |
+|---|---|
+| 그룹 설정 | 그룹 이름과 ID, 프로젝트별 기본 그룹, 전체·개별 채팅 선택과 원본 식별 정보 |
+| 고정 번호 | Vault에서 발급한 모든 프로젝트·채팅 ID와 번호의 대응표. 그룹에 없는 채팅과 사라진 항목의 예약 번호도 포함 |
+| 제외 항목 | 채팅 제목·본문, 첨부, 개인 메모, 관리 노트, 프로젝트 등록 및 Drive 정책 |
+
+백업만으로 새 번호를 발급하지 않습니다. 번호표가 없거나 `include_numbers=false`이면 그룹 전용 v1 파일을 만듭니다. 번호표만 존재할 때는 v2 파일에 번호만 담아 기존 그룹을 유지합니다. 통합 백업 도중 손상된 번호표를 발견하면 저장을 중단합니다.
+
+Drive 예약은 승인된 범위를 따릅니다. 기존 명령은 그룹 설정만 처리합니다. 번호까지 포함하도록 지정한 예약은 `--include-numbers`를 사용하며 번호만 바뀌어도 새 검증이 필요합니다. [자동 백업 절차와 상태 확인](docs/google-drive-backup.md#그룹-설정-자동-백업)을 참고하세요.
 
 | 작업 | MCP | CLI |
 |---|---|---|
 | 관리 노트 만들기·갱신 | `refresh_group_note` | `group-note` |
 | 노트 변경 확인·적용 | `preview_group_note_changes`, `apply_group_note_changes` | `group-note-preview`, `group-note-apply` |
-| 그룹 설정 전체 내보내기 | `export_group_settings` | `group-export` |
+| 그룹 설정과 고정 번호 내보내기 | `export_group_settings` | `group-export` |
 | 전체 복원 미리보기·적용 | `preview_group_restore`, `restore_group_settings` | `group-restore-preview`, `group-restore` |
 
 예를 들어 “그룹 설정을 `D:/Backups/groups-20261217.json`에 백업해 줘”라고 요청합니다. 복원할 때는 먼저 “이 파일로 복원하면 어떤 그룹과 기본값이 바뀌는지 보여 줘”라고 요청합니다.
 
-1. 새 Vault에서는 관련 프로젝트와 원문을 먼저 복원합니다. 이름만 같은 프로젝트에 자동 연결하지 않습니다. 프로젝트 ID가 없거나 선택한 채팅이 사라지거나 합쳐졌으면 설정 복원을 중단합니다. 중지된 프로젝트는 계속 중지 상태입니다.
-2. **복원은 전체 교체입니다.** 미리보기에서 추가·변경·삭제할 그룹과 기본값을 확인합니다. 백업 파일이나 현재 설정이 바뀌면 다시 미리 봅니다. 복원 전의 검색 결과와 페이지 커서는 다시 사용할 수 없습니다.
-3. 기존 설정이 있을 때는 교체 전 사본을 `.obsidian_agent/group-settings-backups/`에 남깁니다. 되돌리려면 결과의 `rollback_path`를 복원 입력으로 사용해 같은 절차를 거칩니다. 그룹 관리 노트는 따로 갱신합니다.
+1. 새 Vault에서는 그룹이 참조하는 프로젝트와 원문을 먼저 복원합니다. 해당 프로젝트 ID가 없거나 선택한 채팅이 사라지거나 합쳐졌으면 복원을 중단합니다. 번호표에만 남은 ID는 예약 상태로 보존됩니다. 중지된 프로젝트는 계속 중지 상태입니다.
+2. **그룹 설정은 전체 교체하고 고정 번호는 병합합니다.** 미리보기의 `groups_included`와 `numbers_included`로 적용 범위를 확인합니다. `number_changes`는 추가할 번호와 백업 이후 새로 발급되어 유지되는 번호 수를 보여 줍니다. 같은 ID에 다른 번호가 있거나 한 번호를 서로 다른 ID가 쓰면 `number_conflict`로 두 파일 모두 복원을 중단합니다. 구버전 v1 파일은 기존 번호를 건드리지 않습니다.
+3. 미리보기에서 삭제될 그룹, 기본값, 경고와 차단 사유를 확인한 뒤 승인한 경우에만 적용합니다. 입력 파일이나 현재 설정이 바뀌면 다시 미리 봅니다. 그룹이 교체되면 이전 검색 결과와 페이지 커서가 만료됩니다. 그룹 관리 노트는 따로 갱신합니다.
+4. 교체 전 정상 설정은 `.obsidian_agent/group-settings-backups/`에 보관합니다. `rollback_path`가 있으면 그 파일로 같은 미리보기·복원 절차를 진행할 수 있습니다. 이전 그룹으로 되돌려도 이미 발급된 번호는 재사용하지 않습니다.
 
-현재 설정 파일이 손상된 경우 미리보기에 `current_settings_invalid` 경고가 표시됩니다. 이 경우 기존 그룹과의 비교가 불가능합니다. 정상 백업으로 교체하면 손상된 파일도 `damaged_path`에 바이트 그대로 남깁니다. 이 파일은 손상 상태를 보존하는 용도이며 복원 입력으로 사용할 수 없습니다. 백업 자체의 형식이나 체크섬이 잘못된 경우에는 복원하지 않습니다.
+현재 파일이 손상되면 미리보기에 `current_settings_invalid` 또는 `current_numbers_invalid` 경고가 표시됩니다. 해당 파일에 대해서는 기존 값과의 비교가 불가능합니다. 정상 백업으로 교체하면 기존 손상 파일을 `damaged_path` 또는 `damaged_numbers_path`에 바이트 그대로 남깁니다. 이 파일은 손상 상태를 보존하는 용도이며 복원 입력으로 사용할 수 없습니다. 백업 자체의 형식이나 체크섬이 잘못된 경우에는 복원하지 않습니다.
 
 CLI에서는 `python server.py <명령> --input <인자 파일>`로 UTF-8 JSON을 전달합니다. `group-note`와 `group-note-preview`에는 인자가 필요 없습니다. 아래는 명령별 입력입니다. 인자 파일과 내보낼 백업 파일은 서로 다른 파일입니다.
 
@@ -201,6 +232,7 @@ CLI에서는 `python server.py <명령> --input <인자 파일>`로 UTF-8 JSON�
 |---|---|
 | `group-note-apply` | `{"preview_token":"<노트 변경 미리보기 토큰>"}` |
 | `group-export` | `{"destination":"D:/Backups/groups-20261217.json"}` |
+| `group-export` (그룹 전용) | `{"destination":"D:/Backups/groups-only.json","include_numbers":false}` |
 | `group-restore-preview` | `{"source":"D:/Backups/groups-20261217.json"}` |
 | `group-restore` | `{"source":"D:/Backups/groups-20261217.json","preview_token":"<복원 미리보기 토큰>"}` |
 

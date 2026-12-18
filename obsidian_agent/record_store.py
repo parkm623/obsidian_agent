@@ -8,6 +8,13 @@ from obsidian_agent.project_registry import ProjectRegistry
 from obsidian_agent.record_io import atomic, checked, digest, encoded, now, read_json, recording_lock
 
 
+def delivery_id(source, raw_hash):
+    """The stable receipt key, if this delivery has an event ID."""
+    if source.get('event_id'):
+        return digest(encoded([source['client'], source['session_id'], source['event_name'],
+                               source['event_id'], raw_hash]))
+
+
 class RecordStore:
     def __init__(self, vault, project_id):
         self.registry = ProjectRegistry(vault)
@@ -99,8 +106,7 @@ class RecordStore:
                 raise ValueError('Project recording is stopped')
             rows = self.list()
             raw_hash = digest(raw)
-            event_id = source.get('event_id')
-            key = digest(encoded([source['client'], source['session_id'], source['event_name'], event_id, raw_hash])) if event_id else uuid.uuid4().hex
+            key = delivery_id(source, raw_hash) or uuid.uuid4().hex
             existing = next((r for r in rows if r['record_id'] == key), None)
             if existing:
                 self.read(key)

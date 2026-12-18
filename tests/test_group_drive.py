@@ -7,8 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from obsidian_agent.conversation_access import list_source_conversations
+from obsidian_agent.display_numbers import numbered_projects, numbered_sources, read_numbers
 from obsidian_agent.drive_backup import configure_default, list_targets
-from obsidian_agent.group_backup import export_group_settings, preview_group_restore
+from obsidian_agent.group_backup import export_group_settings, preview_group_restore, restore_group_settings
 from obsidian_agent.group_drive import GroupDrive
 from obsidian_agent.project_groups import ProjectGroups
 from obsidian_agent.record_io import digest, encoded, read_json
@@ -67,7 +68,16 @@ class GroupDriveTests(RecordCase):
         group = self.groups.create('그룹 A', [dict(project_id=self.pid, mode='selected',
                                                source_conversation_ids=[cid])])
         self.groups.set_default(self.pid, group['group_id'])
-        (self.vault / '.obsidian_agent/display-numbers.json').write_bytes(b'{"secret-numbers": 1}')
+        numbers = self.vault / '.obsidian_agent/display-numbers.json'
+        numbers.write_bytes(b'{"secret-numbers": 1}')
+        with self.assertRaises(ValueError):
+            export_group_settings(self.vault, str(self.root / 'manual.json'))
+        with self.assertRaises(ValueError):
+            self.job.prepare(self.work)
+        self.assertFalse(self.work.exists())
+        self.assertFalse((self.root / 'manual.json').exists())
+        self.assertEqual(numbers.read_bytes(), b'{"secret-numbers": 1}')
+        numbers.unlink()
         note = self.vault / '프로젝트 그룹/그룹 관리.md'
         note.parent.mkdir()
         note.write_bytes(b'secret-memo')
@@ -89,6 +99,106 @@ class GroupDriveTests(RecordCase):
         self.assertTrue(preview_group_restore(self.vault, str(self.download))['can_restore'])
         self.assertEqual({p: p.read_bytes() for p in before}, before)
         self.assertEqual(list_targets(self.vault), [])
+
+    def test_numbers_only_snapshot_restores_ids_without_resetting_groups_or_disclosing_chat_text(self):
+        self.configure()
+        src = dict(self.source(), client='claude', session_id='secret-session', conversation_title='secret-title')
+        src['messages'][0]['text'] = 'secret-text'
+        self.store.append(encoded(src), src)
+        chat, = numbered_sources(self.vault, self.pid)
+        self.assertFalse(self.groups.path.exists())
+        item = self.job.prepare(self.work)
+        self.assertEqual(item['action'], 'lookup')
+        self.assertTrue(item['numbers_included'])
+        self.assertFalse(item['groups_included'])
+        manual = export_group_settings(self.vault, str(self.root / 'manual.json'))
+        self.assertEqual(item['sha256'], manual['sha256'])
+        self.assertTrue(self.job.check(self.work)['numbers_included'])
+        metadata = self.simulate_drive(item)
+        self.assertNotIn(b'secret-', self.download.read_bytes())
+        self.assertIsNone(read_json(self.download)['settings'])
+        self.assertTrue(self.job.verify(self.work, self.download, **metadata)['numbers_included'])
+        self.assertTrue(self.job.status()['verified'])
+        self.assertFalse(self.groups.path.exists())
+        self.assertEqual(list_targets(self.vault), [])
+
+        target = self.root / 'recovered'
+        (target / '.obsidian_agent').mkdir(parents=True)
+        shutil.copyfile(self.registry.path, target / '.obsidian_agent/projects.json')
+        shutil.copytree(self.store.area, target / self.store.area.relative_to(self.vault))
+        groups = ProjectGroups(target)
+        groups.create('keep this group')
+        previous = groups.path.read_bytes()
+        preview = preview_group_restore(target, str(self.download))
+        self.assertTrue(preview['can_restore'])
+        restore_group_settings(target, str(self.download), preview['preview_token'])
+        self.assertEqual(read_numbers(target), ({self.pid: 1}, {self.pid: {chat['source_conversation_id']: 1}}))
+        self.assertEqual(groups.path.read_bytes(), previous)
+
+    def test_group_only_receipt_remains_valid_until_numbers_are_assigned(self):
+        self.configure()
+        self.groups.create('그룹')
+        settings = read_json(self.groups.path)
+        old = encoded(dict(format='obsidian-agent/project-groups', version=1, settings=settings,
+                           sha256=digest(encoded(settings))))
+        sha = digest(old)
+        snapshot = dict(automation_id='test-job', folder_id='test-folder',
+                        name=f'obsidian-group-settings-{sha}.json', size=len(old), sha256=sha)
+        directory = self.vault / '.obsidian_agent/group-drive-status'
+        directory.mkdir()
+        receipt = directory / (digest(encoded(snapshot)) + '.json')
+        receipt.write_bytes(encoded(dict(schema=1, snapshot=snapshot, file_id='legacy-id',
+                                         verified_at='2026-12-17T12:00:00+00:00',
+                                         download_hash_verified=True, restore_preview_verified=True)))
+        status = self.job.status()
+        self.assertTrue(status['verified'])
+        self.assertFalse(status['numbers_included'])
+        self.assertTrue(status['groups_included'])
+        self.assertEqual(self.job.prepare(self.work)['previous_file_id'], 'legacy-id')
+        numbered_projects(self.vault)
+        current = self.job.status()
+        self.assertFalse(current['verified'])
+        self.assertTrue(current['numbers_included'])
+        self.assertTrue(current['groups_included'])
+        self.assertNotEqual(current['sha256'], sha)
+        self.assertIsNone(current['previous_file_id'])
+        with self.assertRaises(ValueError):
+            self.job.check(self.work, missing_file_id='legacy-id')
+
+    def test_number_change_alone_expires_verified_combined_backup_and_staged_upload(self):
+        numbered_projects(self.vault)
+        metadata = self.stage()
+        self.job.verify(self.work, self.download, **metadata)
+        self.assertTrue(self.job.status()['verified'])
+        self.assertEqual(self.job.prepare(self.root / 'same')['previous_file_id'], 'drive-id')
+        settings = self.groups.path.read_bytes()
+        src = dict(self.source(), client='claude', session_id='secret-session')
+        self.store.append(encoded(src), src)
+        self.assertTrue(self.job.status()['verified'])
+        numbered_sources(self.vault, self.pid)
+        self.assertEqual(self.groups.path.read_bytes(), settings)
+        self.assertFalse(self.job.status()['verified'])
+        with self.assertRaises(ValueError):
+            self.job.check(self.work, missing_file_id='drive-id')
+        with self.assertRaises(ValueError):
+            self.job.verify(self.work, self.download, **metadata)
+        fresh = self.job.prepare(self.root / 'new')
+        self.assertIsNone(fresh['previous_file_id'])
+        self.assertNotEqual(fresh['name'], metadata['name'])
+        self.assertEqual(fresh['sha256'], export_group_settings(self.vault, str(self.root / 'manual.json'))['sha256'])
+
+    def test_new_numbers_during_restore_preview_prevent_receipt_publication(self):
+        metadata = self.stage()
+
+        def changed(vault, path):
+            result = preview_group_restore(vault, path)
+            numbered_projects(vault)
+            return result
+
+        with patch('obsidian_agent.group_drive.preview_group_restore', side_effect=changed):
+            with self.assertRaises(ValueError):
+                self.job.verify(self.work, self.download, **metadata)
+        self.assertFalse((self.vault / '.obsidian_agent/group-drive-status').exists())
 
     def test_previous_receipt_rechecked_without_duplicate_upload_and_empty_reset_is_backed_up(self):
         metadata = self.stage()
@@ -188,6 +298,7 @@ class GroupDriveTests(RecordCase):
     def test_cli_roundtrip(self):
         self.configure()
         self.groups.create('그룹')
+        numbered_projects(self.vault)
 
         def cli(*args):
             result = subprocess.run([sys.executable, '-B', '-m', 'obsidian_agent.group_drive', str(self.vault),
@@ -197,8 +308,25 @@ class GroupDriveTests(RecordCase):
             return json.loads(result.stdout)
 
         item = cli('prepare', self.work)
+        # A pre-existing scheduled command explicitly excludes the number registry.
+        self.assertFalse(item['numbers_included'])
+        self.assertNotIn('display_numbers', read_json(item['path']))
         self.assertEqual(cli('check', self.work)['action'], 'upload')
         metadata = self.simulate_drive(item)
         self.assertEqual(cli('verify', self.work, self.download, '--name', metadata['name'], '--size', metadata['size'],
                              '--file-id', 'drive-id', '--parent-id', 'test-folder')['action'], 'verified')
+        self.assertEqual(cli('status')['previous_file_id'], 'drive-id')
+        combined = self.root / 'combined'
+        bundle = cli('--include-numbers', 'prepare', combined)
+        self.assertTrue(bundle['numbers_included'])
+        self.assertTrue(bundle['groups_included'])
+        self.assertEqual(bundle['project_number_count'], 1)
+        self.assertIsNone(bundle['previous_file_id'])
+        self.assertNotEqual(bundle['sha256'], item['sha256'])
+        self.assertEqual(cli('--include-numbers', 'check', combined)['action'], 'upload')
+        data = self.simulate_drive(bundle)
+        result = cli('--include-numbers', 'verify', combined, self.download, '--name', data['name'],
+                     '--size', data['size'], '--file-id', 'combined-id', '--parent-id', 'test-folder')
+        self.assertTrue(result['numbers_included'])
+        self.assertEqual(cli('--include-numbers', 'status')['previous_file_id'], 'combined-id')
         self.assertEqual(cli('status')['previous_file_id'], 'drive-id')
