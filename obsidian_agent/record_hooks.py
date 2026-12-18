@@ -1,10 +1,9 @@
 """Project-bound lifecycle collection, independent of a particular chat."""
-import json
 from obsidian_agent.project_registry import ProjectRegistry
 from obsidian_agent.record_store import RecordStore
 from obsidian_agent.record_views import project_records
 from obsidian_agent.record_context import build_context
-from obsidian_agent.record_io import digest
+from obsidian_agent.message_origin import _prompt_kind
 
 
 class RecordHookAdapter:
@@ -51,15 +50,20 @@ class RecordHookAdapter:
             if isinstance(payload.get(key), str) and payload[key].strip():
                 source[key] = payload[key]
         from obsidian_agent.daily_chat import daily_enabled, enqueue, read_note_context
+        prompt = (event == 'UserPromptSubmit' and isinstance(text, str) and text.strip()
+                  and (client != 'codex' or _prompt_kind(text) == 'conversation'))
         if daily_enabled(store.vault):
-            if field:
-                enqueue(store, source, raw)
-            if event == 'UserPromptSubmit':
-                context = read_note_context(store.vault, reg['project_id'], sid, client)
+            delivery = enqueue(store, source, raw) if field else None
+            if prompt:
+                try:
+                    context = read_note_context(store.vault, reg['project_id'], sid, client,
+                                                query=text, max_chars=self.max_chars, exclude_record_id=delivery)
+                except (OSError, ValueError):
+                    return {'systemMessage': '입력은 저장 대기 중입니다. 이전 대화 조회를 다음 질문에 다시 시도합니다.'}
                 if context['text']:
                     return {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': context['text']}}
             return {}
-        store.append(raw, source)
+        receipt = store.append(raw, source)
         result = {}
         try:
             projection = project_records(self.registry.vault, reg['project_id'])
@@ -67,10 +71,14 @@ class RecordHookAdapter:
                 result['systemMessage'] = '원문 저장됨. 수동 편집 충돌로 일부 대화 노트 갱신이 보류됐습니다.'
         except (OSError, ValueError):
             result['systemMessage'] = '원문 저장됨. 노트 생성은 실패했습니다. rebuild_record_views로 재시도하세요.'
-        if event in ('SessionStart', 'UserPromptSubmit'):
-            context = build_context(self.registry.vault, reg['project_id'], self.max_chars)
-            if context['text']:
-                result['hookSpecificOutput'] = {'hookEventName': event, 'additionalContext': context['text']}
+        if event == 'SessionStart' or prompt:
+            try:
+                context = build_context(self.registry.vault, reg['project_id'], self.max_chars,
+                                        query=text, exclude_record_id=receipt['record_id'])
+                if context['text']:
+                    result['hookSpecificOutput'] = {'hookEventName': event, 'additionalContext': context['text']}
+            except (OSError, ValueError):
+                result.setdefault('systemMessage', '원문 저장됨. 이전 대화 조회에 실패했습니다.')
         if field and (not isinstance(text, str) or not text.strip()):
             result['systemMessage'] = '이벤트 본문 누락: 불완전 기록입니다. 전사 파일은 읽지 않았습니다.'
         return result

@@ -38,6 +38,34 @@ class CaptureProtocolTests(RecordCase):
     def test_mcp_checks_then_writes_only_requested_note(self):
         asyncio.run(self.round_trip())
 
+    def test_daily_chat_context_accepts_query_on_both_transports(self):
+        from obsidian_agent.daily_chat import policy_path
+        from obsidian_agent.record_io import atomic
+        atomic(policy_path(self.vault), encoded({'sources': {}}))
+        src = dict(self.source('long'), session_id='older', client='claude')
+        src['messages'][0]['text'] = 'x' * 1200 + 'cobalt decision' + 'y' * 1200
+        self.store.append(encoded(src), src)
+        args = dict(project_id=self.pid, service='claude', conversation_key='fresh', query='cobalt')
+
+        async def read_context():
+            server = StdioServerParameters(command=sys.executable, env=self.env, args=self.args)
+            async with stdio_client(server, errlog=subprocess.DEVNULL) as streams, ClientSession(*streams) as session:
+                await session.initialize()
+                result = await session.call_tool('read_daily_chat_context', args)
+                self.assertFalse(result.isError, result.content)
+                self.assertIn('cobalt decision', (result.structuredContent or json.loads(result.content[0].text))['text'])
+
+        asyncio.run(read_context())
+        for force in (False, True):
+            result = subprocess.run([sys.executable, *self.args, 'daily-context', '--input', '-'],
+                                    env=self.env, input=encoded(dict(args, force=force)), capture_output=True, timeout=45)
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            data = json.loads(result.stdout)
+            self.assertEqual(data['already_read'], not force)
+            self.assertEqual('cobalt decision' in data['text'], force)
+        self.assertEqual(len(self.store.verified_rows()), 2)
+        self.assertFalse((self.vault/'.obsidian_agent/display-numbers.json').exists())
+
     def test_review_through_cli_then_mcp_is_idempotent(self):
         from obsidian_agent.capture_status import get_capture_status
         from obsidian_agent.record_hooks import RecordHookAdapter

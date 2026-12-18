@@ -51,9 +51,11 @@ class GroupScope:
     projects: dict
     warnings: list = field(default_factory=list)
 
-    def sources(self):
+    def sources(self, *, exclude_project_id=None):
         for member in self.group['members']:
             pid = member['project_id']
+            if pid == exclude_project_id:
+                continue
             project = self.projects.get(pid)
             if not project or not project['enabled']:
                 status = 'project_stopped' if project else 'project_missing'

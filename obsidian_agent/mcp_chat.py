@@ -76,7 +76,7 @@ project_id: {pid}
         from obsidian_agent.daily_chat import daily_enabled
         if daily_enabled(self.store.vault):
             return (f'이 프로젝트의 Obsidian ID는 {self.store.project_id}다. 채팅의 한국 날짜 첫 질문에서 '
-                    'read_daily_chat_context로 연결된 노트를 읽고, 수동 맥락 요청에는 force=true로 다시 읽는다. '
+                    'read_daily_chat_context의 query에 첫 질문을 전달해 관련 대화를 참고하고, 수동 맥락 요청에는 force=true로 다시 읽는다. '
                     '수동 저장·다른 AI 연결 요청은 get_project_recording_guide의 현재 지침을 따른다. '
                     '일반 후속 질문에서는 기록 도구 호출을 생략한다.')
         return ('이 프로젝트에서 매 사용자 입력을 처리하기 전에 obsidian-agent MCP의 '
@@ -87,7 +87,8 @@ project_id: {pid}
 
     def daily_instructions(self):
         return (f'Obsidian 프로젝트 {self.store.project_id}. 한국 날짜 기준 이 채팅의 첫 질문에서만 '
-                'read_daily_chat_context로 연결된 노트를 읽고 답변에 참고한다. 같은 채팅 키를 유지한다. '
+                'read_daily_chat_context의 query에 첫 질문을 전달하고 반환된 과거 대화를 참고한다. 같은 채팅 키를 유지한다. '
+                '새 채팅은 같은 프로젝트 전체와 기본 그룹에 직접 연결한 외부 범위에서 찾는다. '
                 '“지금 맥락 확인해줘”면 force=true로 다시 읽는다. 특정 대화를 지목하면 해당 노트를 읽는다. '
                 '평소에는 지침 조회·입력 저장·답변 저장을 호출하지 않는다. 대화는 매일 밤 노트에 반영한다. '
                 '“지금 저장해줘”면 catch_up_daily_chat에 현재 서비스의 실제 채팅 ID와 pages=[]를 보내 '
@@ -247,7 +248,8 @@ project_id: {pid}
             receipt = self._append(conversation, turn, 'user', user_text, 'UserMessage',metadata)
             notes = self._views()
         try:
-            context = build_context(self.store.vault, self.store.project_id)
+            context = build_context(self.store.vault, self.store.project_id, query=user_text,
+                                    exclude_record_id=receipt['record_id'])
         except (OSError, ValueError):
             context = dict(text='', warnings=['context_read_failed'])
         return dict(receipt, saved=True, notes_updated=notes, previous_reply=previous,

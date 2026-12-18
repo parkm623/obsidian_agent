@@ -7,7 +7,7 @@ from itertools import chain, islice
 from pathlib import Path
 
 from obsidian_agent.record_io import atomic, checked, digest, encoded, now, read_json
-from obsidian_agent.record_store import RecordStore
+from obsidian_agent.record_store import RecordStore, delivery_id
 from obsidian_agent.shared_work import project_lock
 
 KST = timezone(timedelta(hours=9))
@@ -67,6 +67,7 @@ def enqueue(store, source, raw):
     payload = dict(source=source, raw=base64.b64encode(raw).decode('ascii'))
     path = _state(store, 'pending/' + datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f') + '-' + uuid.uuid4().hex + '.json')
     atomic(path, encoded(payload))
+    return delivery_id(source, digest(raw))
 
 
 def flush(vault, project_id):
@@ -110,8 +111,10 @@ def _linked_note(store, catalog, client, session, url, conversation_id):
 
 
 def read_note_context(vault, project_id, session, client, *, url=None, conversation_id=None,
-                      force=False, state_workspace=None):
-    """Return a bounded verbatim excerpt of the actual note once per KST day and chat."""
+                      force=False, state_workspace=None, query='', max_chars=8000, exclude_record_id=None):
+    """Read a linked note or recover project context for a new chat once per KST day."""
+    if not isinstance(query, str) or type(max_chars) is not int or not 512 <= max_chars <= 8000:
+        raise ValueError('Provide a text query and a context limit of 512..8000 characters')
     store = RecordStore(vault, project_id)
     if not store.registry.get(project_id)['enabled']:
         raise ValueError('Project recording is stopped')
@@ -147,24 +150,43 @@ def read_note_context(vault, project_id, session, client, *, url=None, conversat
             chat = _linked_note(store,catalog,client,session,None,conversation_id)
         from obsidian_agent.project_home import project_note_path
         path = checked(store.area, store.vault / chat['note_path']) if chat else project_note_path(store.vault,store.area)
-        if not path or not path.is_file():
-            return dict(already_read=False,text='',status='note_unavailable')
-        body = path.read_text(encoding='utf-8')
+        available = path and path.is_file()
+        body = path.read_text(encoding='utf-8') if available else ''
+        automatic = not conversation_id and (not chat or bool(query))
         if chat:
             generated, _, memo = body.partition('<!-- end-record-view -->')
-            recent = generated.split('> [!info]- 대조 전 수집 기록')[0].rstrip()
-            excerpt = recent[-1700:]
-            excerpt_headings = ('\n## 사용자가 전달한 대화 · ', '\n## 원문 대조 전 대화 · ')
-            if any(h in recent for h in excerpt_headings) and not any(h in excerpt for h in excerpt_headings):
-                excerpt = '전달받은 대화 포함 · 서비스 원문 대조 전\n' + excerpt
+            # The generated part also contains superseded messages, automatic prompts
+            # and sometimes this turn if a flush just finished. Use filtered rows.
+            excerpt = ''
+            if not automatic:
+                recent = generated.split('> [!info]- 대조 전 수집 기록')[0].rstrip()
+                excerpt = recent[-1700:]
+                excerpt_headings = ('\n## 사용자가 전달한 대화 · ', '\n## 원문 대조 전 대화 · ')
+                if any(h in recent for h in excerpt_headings) and not any(h in excerpt for h in excerpt_headings):
+                    excerpt = '전달받은 대화 포함 · 서비스 원문 대조 전\n' + excerpt
             memo = memo.strip().removeprefix('## 내 메모').strip()
             if memo:
                 excerpt += '\n내 메모\n' + memo[-450:]
         else:
             start = body.find('## 대화 목록')
             excerpt = body[max(start,0):].split('### 이전 자료')[0][:1600]
-        rel = path.relative_to(store.vault).as_posix()
-        text = 'Obsidian 노트 원문 발췌 (과거 자료) · ' + rel + '\n' + excerpt
+        rel = path.relative_to(store.vault).as_posix() if available else None
+        note = excerpt.strip()
+        if rel and not (automatic and chat):
+            note = 'Obsidian 노트 원문 발췌 (과거 자료) · ' + rel + '\n' + excerpt
+        text = note
+        if automatic:
+            from obsidian_agent.auto_context import automatic_context
+            reserve = min(len(note) + 1, max_chars // 3) if chat and note else 0
+            result = automatic_context(store, query, max_chars - reserve, pending_session=(client, session),
+                                       exclude_record_id=exclude_record_id)
+            if result['text']:
+                text = result['text']
+                if note and (chat or len(text) + len(note) + 1 <= max_chars):
+                    text += '\n' + note
+        if not text:
+            return dict(already_read=False, text='', status='note_unavailable')
+        text = text[:max_chars]
         atomic(marker,encoded(dict(day=day,note_path=rel,read_at=now(),manual=force)))
         return dict(already_read=False, note_path=rel, text=text)
 

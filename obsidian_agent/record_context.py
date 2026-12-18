@@ -29,10 +29,13 @@ def mark_state_coverage(vault, project_id, through_sequence, expected_work_hash)
         return result
 
 
-def build_context(vault, project_id, max_chars=8000):
+def build_context(vault, project_id, max_chars=8000, *, query=None, exclude_record_id=None):
     if not isinstance(max_chars, int) or max_chars < 512 or max_chars > 8000:
         raise ValueError('Context limit must be 512..8000 characters')
     store = RecordStore(vault, project_id)
+    if query is not None:
+        from obsidian_agent.auto_context import automatic_context
+        return automatic_context(store, query, max_chars, exclude_record_id=exclude_record_id)
     with recording_lock(store.vault):
         if not store.registry.get(project_id)['enabled']:
             return dict(text='', revision='', through_sequence=0, state_through_sequence=0, truncated=False, warnings=['recording_stopped'])

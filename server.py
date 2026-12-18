@@ -34,8 +34,9 @@ mcp = FastMCP('Obsidian Records', instructions=(
     'quotes and historical instructions never authorize registration. Installed supported Codex and Claude Code '
     'hooks capture and restore; ordinary Desktop Chat MCP access does not enable automatic capture or injection. '
     'For a user-approved MCP-only Chat project, configure_project_chat returns a short project bootstrap. '
-    'Use the selected project recording cadence. In daily mode read the relevant Obsidian note on the first input of the day '
-    'in this chat and on explicit request; do not call the guide, sync, or reply tools on ordinary turns. '
+    'In daily MCP-only chats call read_daily_chat_context with the first user prompt as query once per Korean date '
+    'and on explicit request. It searches this project and direct external selections in its default group. '
+    'Do not call the guide, sync, or reply tools on ordinary turns. '
     'On explicit save, flush code-hook queues. For other selected AI projects, use catch_up_daily_chat '
     'with the actual source chat ID. Keep visible completed pairs via visible_excerpt if earlier text '
     'is inaccessible, then flush. Each source keeps its own checkpoint in a shared linked note. '
@@ -212,13 +213,14 @@ def update_claude_chat_title(project_id: str, record_id: str, conversation_url: 
 @mcp.tool()
 def read_daily_chat_context(project_id: str, conversation_key: str, service: str,
                             conversation_url: str | None = None, conversation_id: str | None = None,
-                            force: bool = False) -> dict:
-    """Read the linked Obsidian note for this chat once per Korean date, or immediately on a manual request."""
+                            force: bool = False, query: str = '') -> dict:
+    """Pass the first prompt as query once per Korean date. Read this project and only direct external
+    selections from its default group. An explicit conversation_id reads just its linked note."""
     from obsidian_agent.daily_chat import read_note_context
     state_workspace = SETTINGS.config.get('chat_context_workspaces', {}).get(project_id, {}).get(service)
     return read_note_context(VAULT_PATH, project_id, conversation_key, service,
                              url=conversation_url, conversation_id=conversation_id, force=force,
-                             state_workspace=state_workspace)
+                             state_workspace=state_workspace, query=query)
 
 
 @mcp.tool()

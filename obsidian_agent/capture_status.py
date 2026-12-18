@@ -147,13 +147,19 @@ def _state_and_actions(chat):
     return dict(chat, status=status, actions=actions)
 
 
+def pending_rows(rows, events):
+    """Project validated deliveries into memory without replaying saved retries."""
+    saved = {row['record_id'] for row in rows}
+    sequence = rows[-1]['sequence'] if rows else 0
+    return [dict(record_id=key, source=src, sequence=sequence + i + 1)
+            for i, (key, src) in enumerate(events.items()) if key not in saved]
+
+
 def _sources(store, rows, events):
     """Keep original chats separate even when they share a rendered note."""
     manifest, grouped = catalog_inputs(store, rows)
     saved = {row['record_id'] for row in rows}
-    sequence = rows[-1]['sequence'] if rows else 0
-    queued = [dict(record_id=key, source=src, sequence=sequence + i + 1)
-              for i, (key, src) in enumerate(events.items()) if key not in saved]
+    queued = pending_rows(rows, events)
     classification = classify_messages(rows + queued)
     chats = {chat.entry['conversation_id']: chat
              for chat in iter_conversations(store, rows, manifest, classification, grouped, view='sources')
