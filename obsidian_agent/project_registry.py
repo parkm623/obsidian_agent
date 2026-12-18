@@ -37,6 +37,13 @@ class ProjectRegistry:
     def _save(self, rows):
         atomic(checked(self.vault, self.path), encoded({'schema': 1, 'projects': rows}))
 
+    def bind_relay_source(self, rows, project_id, sources):
+        """Publish the validated selection under the caller's recording lock."""
+        row = next(row for row in rows if row['project_id'] == project_id)
+        row['relay_sources'] = sources
+        row['revision'] = digest(encoded({k: v for k, v in row.items() if k != 'revision'}))
+        self._save(rows)
+
     def register(self, project_root, project_name, clients):
         root = None
         if project_root is not None:
@@ -46,11 +53,13 @@ class ProjectRegistry:
             checked(root, root)
             root = root.resolve()
         name = _project_name(project_name)
-        if not isinstance(clients, list) or not clients or any(c not in ('codex', 'claude') for c in clients):
+        from obsidian_agent.project_identity import valid_service
+        if root is None:
+            if not isinstance(clients, list) or len(clients) != 1 or not valid_service(clients[0]):
+                raise ValueError('Folderless registration requires one service identifier')
+        elif not isinstance(clients, list) or not clients or any(c not in ('codex', 'claude') for c in clients):
             raise ValueError('Supported recording clients: codex, claude')
         clients = sorted(set(clients))
-        if root is None and clients != ['claude']:
-            raise ValueError('Folderless registration is for Claude Chat only')
         checked(self.vault, self.vault / 'projects' / name)
         with recording_lock(self.vault):
             rows = self._all()
@@ -94,20 +103,5 @@ class ProjectRegistry:
             return row
 
     def resolve(self, cwd, client):
-        path = Path(cwd)
-        if not path.is_absolute() or not path.is_dir():
-            return None
-        for row in self._all():
-            if row.get('project_root') is None:
-                continue  # Chat has no working directory and cannot match Code hooks.
-            root = Path(row['project_root'])
-            if not row['enabled'] or client not in row['clients'] or not path.is_relative_to(root):
-                continue
-            checked(root, path)
-            current = path
-            while current != root:
-                if (current / '.git').exists():
-                    return None
-                current = current.parent
-            return row
-        return None
+        from obsidian_agent.project_identity import resolve_project
+        return resolve_project(self.vault, client, cwd=cwd)

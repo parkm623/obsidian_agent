@@ -12,9 +12,9 @@
 
 ## MCP 전용 Chat
 
-프로젝트 지침에 따라 `read_daily_chat_context`에 현재 서비스의 고정 채팅 ID와 원래 URL, `query`에 첫 질문을 전달한다. 기존 호출에서 `query`를 생략하면 새 채팅은 최근 문답을, 연결된 채팅은 해당 노트를 읽는다. 특정 노트만 요청하면 `conversation_id`를 지정한다. 재조회할 때는 `force=true`를 사용한다. 일반 후속 질문에서는 호출을 생략한다. Claude Desktop에서는 프로젝트 지침 적용과 실제 도구 호출이 필요하다.
+모든 AI가 서버의 [공통 지침과 식별 규칙](mcp-chat.md#프로젝트-자동-식별)을 따른다. 현재 클라이언트의 서비스명과 작업 폴더 또는 해당 서비스의 프로젝트 ID로 `resolve_recording_project`를 호출한다. 식별만 할 때는 `conversation_key`를 생략한다. 첫 질문을 조회할 때는 같은 도구에 이 채팅의 고정 `conversation_key`와 `query`를 함께 전달한다. Code 훅에서 이미 맥락을 주입했다면 추가로 호출하지 않는다.
 
-이전 MCP에 새 인자가 없으면 서버를 재연결하거나 같은 인자를 JSON으로 `server.py daily-context --input -`의 표준 입력에 전달한다. 두 경로는 한국 날짜 기준으로 읽음 상태를 공유한다. 읽음 표시에 질문과 검색 결과는 저장하지 않는다.
+이전에 설정한 Obsidian ID를 사용하는 `read_daily_chat_context`와 CLI `daily-context`도 유지한다. 특정 노트를 지정할 때는 `conversation_id`를 사용한다. 새 경로와 기존 경로는 같은 서비스·채팅 키의 읽음 표시를 공유한다. 일반 후속 질문에서는 호출을 생략하고 사용자가 명시적으로 다시 읽어 달라고 하면 `force=true`를 쓴다. 읽음 표시에 질문과 검색 결과는 저장하지 않는다.
 
 데스크톱 앱이 보관소를 읽기만 할 수 있는 PC는 로컬 설정의 `[chat_context_workspaces."<Obsidian 프로젝트 ID>"]`에 `chatgpt = "<등록된 ChatGPT 작업 폴더의 절대 경로>"`를 둔다. MCP와 명령줄 모두 그 폴더의 `.work/obsidian-context`에 조회 날짜와 경로를 기록한다. 대화 본문은 기존 Obsidian 보관소에서 읽는다.
 

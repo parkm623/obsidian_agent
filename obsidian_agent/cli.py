@@ -1,10 +1,13 @@
 """JSON CLI for the same minimal recording services exposed by MCP."""
 import argparse
+import asyncio
 import json
 import sys
 from pathlib import Path
 
 ALIASES = {
+    'project-resolve': 'resolve_recording_project',
+    'project-bind': 'select_recording_source',
     'daily-flush': 'flush_daily_chat_notes', 'daily-context': 'read_daily_chat_context',
     'daily-import': 'import_daily_chat_messages',
     'daily-catch-up': 'catch_up_daily_chat',
@@ -55,6 +58,8 @@ def recording_cli(operations, argv=None):
         if not isinstance(payload, dict):
             raise ValueError('Expected JSON argument object')
         result = operations[ALIASES[args.command]](**payload)
+        if asyncio.iscoroutine(result):
+            result = asyncio.run(result)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (OSError, ValueError, TypeError, KeyError) as exc:

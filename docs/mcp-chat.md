@@ -8,14 +8,20 @@
 
 처음 기록하는 대화의 주소도 연결하려면 `[claude_desktop_titles.projects]` 아래에 `"Obsidian 프로젝트 ID" = "Claude 프로젝트 URL 마지막 UUID"`를 설정한다. 현재 PC는 시험 프로젝트와 X-con이 연결돼 있다. 주소가 없는 기록은 같은 프로젝트에 방금 보낸 질문의 전문이 유일하게 일치할 때 연결한다. 한 PC에서 여러 MCP를 열어도 제목을 확인하는 작업은 한 번만 실행된다. 화면의 대화 본문은 노트에 복사하지 않는다.
 
-## 한 번 설정
+## 프로젝트 자동 식별
 
-1. Claude의 기존 obsidian-agent MCP 연결을 사용한다. 서버 업데이트 후에는 한 번 재연결해 새 도구가 보이는지 확인한다.
-2. 새 Claude Chat 프로젝트는 사용자가 선택한 경우 `register_chat_project(project_name)`를 호출한다. 로컬 폴더나 export ZIP 없이 별도 기록 공간과 Chat 설정, 승인된 기본 Drive 예약 편입을 함께 준비한다. 이미 등록된 프로젝트라면 정확한 ID로 `configure_project_chat(project_id)`를 호출한다. 다른 프로젝트를 pilot에 섞지 않는다.
-3. 반환된 짧은 `instructions`를 해당 **AI 프로젝트 지침**에 한 번 넣는다. 프로젝트 식별자와 `get_project_recording_guide` 조회 방법만 포함하며, 긴 절차는 MCP에서 관리한다. `CLAUDE.md` 파일만 편집해서는 일반 Chat의 프로젝트 지침에 적용되지 않는다.
-4. 같은 프로젝트에서 새 대화를 시작해 지침 조회·저장 도구 호출과 제목별 노트 생성을 확인한다. 서버 설정 성공, 프로젝트 지침 적용, 실제 Claude 호출 성공은 각각 따로 확인한다.
+Codex, Claude, ChatGPT, Gemini 등 모든 클라이언트에 연결 시 같은 MCP 지침을 전달한다. 서버의 공통 지침은 `obsidian_agent/recording_policy.py`에서 관리한다. 지침에 특정 사용자의 프로젝트 목록이나 ID를 넣지 않는다. 서버 업데이트 후 클라이언트를 재연결하고 `resolve_recording_project`가 표시되는지 확인한다.
 
-처음에는 **“이 프로젝트를 옵시디언에 기록해줘”**라고 요청하면 된다. 새 등록 응답의 `chat_setup.instructions`가 짧은 프로젝트 지침이고 `chat_setup.guide`에는 현재 상세 절차가 있다. 이후 매 입력 전에 `get_project_recording_guide(project_id)`로 최신 절차를 읽는다. 이 조회는 등록·설정·활성화 상태를 바꾸지 않는다. MCP는 Claude의 프로젝트 설정을 직접 변경할 수 없으므로 짧은 문구를 한 번 붙여 넣는 단계는 남는다. 신규 도구가 안 보이면 앱을 재연결한다. Code 훅 클라이언트는 `capture_mode="code-hooks"`를 사용하며 같은 입력을 relay로 중복 저장하지 않는다.
+1. 사용자가 선택한 프로젝트만 등록한다. 로컬 폴더가 있는 Codex·Claude Code는 등록된 작업 폴더와 허용한 클라이언트를 함께 확인한다. 폴더가 없는 새 프로젝트는 `register_chat_project(project_name, service)`로 등록한다. 기존 등록은 재사용한다.
+2. 다른 AI의 프로젝트를 연결할 때는 사용자가 선택한 Obsidian 프로젝트에 `select_recording_source(project_id, service, source_project)`로 해당 서비스의 정확한 프로젝트 ID를 한 번 연결한다. 서비스명은 소문자로 고정한다. 이름이 비슷한 프로젝트를 자동으로 합치지 않는다. 다른 연결을 덮어쓰지 않는다.
+3. 식별만 하려면 `resolve_recording_project`에 서비스명과 확인 가능한 식별 정보를 보낸다. MCP 클라이언트가 제공한 단일 작업 폴더, 실제 `cwd`, 등록된 `source_project`가 근거다. `project_id`를 함께 보내면 일치 여부를 추가로 검사한다. 프로젝트 이름, 채팅 제목, 서버의 실행 폴더, 이전에 읽은 프로젝트만으로 선택하지 않는다.
+4. 일별 모드의 첫 질문은 같은 도구에 `conversation_key`와 `query`를 함께 보낸다. 응답의 `text`만 과거 자료로 참고한다. 같은 날 이미 읽었다면 `already_read=true`다. 매 입력 모드는 `relay_required=true`일 때만 `sync_project_chat`과 `save_project_reply`를 사용한다. 설치된 Code 훅과 중복 저장하지 않는다.
+
+작업 폴더가 여러 개이거나 근거가 충돌하거나 프로젝트가 중지됐으면 `resolved=false`를 반환한다. 이때 자동 조회와 저장을 중단한다. 출처가 명확하지 않을 때는 필요한 프로젝트 연결만 사용자에게 확인한다. 다른 AI와 같은 이름을 쓰거나 등록이 한 건뿐이라는 이유로 대화에 접근하지 않는다.
+
+일별 모드의 서비스 연결은 기존 `.obsidian_agent/daily-chat.json`의 `sources`를 사용한다. 기존 `select_daily_chat_source`도 유효하다. 매 입력 모드의 연결은 `.obsidian_agent/projects.json`의 해당 등록에 `relay_sources`로 저장한다. 두 모드의 연결은 분리되어 있으며 매 입력 모드에서 서비스를 연결해도 야간 수집이 켜지지 않는다. CLI는 `project-resolve`와 `project-bind`를 지원하며 클라이언트 작업 폴더를 자동으로 받을 수 없으므로 실제 `cwd` 또는 `source_project`를 전달한다.
+
+앱에 따라 MCP 초기 지침을 모델에 전달하지 않거나 프로젝트 ID를 제공하지 않을 수 있다. 이런 경우에만 등록 응답의 짧은 `chat_setup.instructions` 또는 `configure_project_chat`의 `instructions`를 해당 프로젝트에 사용한다. `get_project_recording_guide`는 최신 동작 지침을 조회한다. 기존 프로젝트 지침은 새 채팅에서 실제 호출을 검증한 뒤에 정리한다.
 
 과거 채팅의 서비스 원문을 가져오려면 별도로 export를 사용할 수 있지만, **현재·이후 대화 저장을 시작하는 데 export는 필요 없다.** 신규 등록은 과거 채팅을 수집하지 않는다. 모델이 읽고 요약한 과거 대화를 검증된 서비스 원문으로 저장하지 않는다.
 

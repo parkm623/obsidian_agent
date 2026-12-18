@@ -7,7 +7,7 @@
 ## 사용 흐름
 
 1. 프로젝트에서 **“이 프로젝트 옵시디언에 백업해줘”**라고 요청합니다.
-2. Claude Chat 신규 프로젝트는 `register_chat_project(project_name)`로 로컬 폴더·export ZIP 없이 등록합니다. 기존 등록은 `configure_project_chat(project_id)`를 사용합니다. 반환된 지침을 Claude 프로젝트 지침에 한 번 넣어야 새 대화에도 적용됩니다. MCP 자체는 Claude 프로젝트 설정을 변경하지 못합니다.
+2. MCP 서버가 연결 시 모든 AI에 공통 지침을 보냅니다. 등록된 작업 폴더는 자동으로 대조합니다. 폴더 없는 채팅은 처음에 사용자가 선택한 서비스와 프로젝트 ID를 한 번 연결합니다. [프로젝트 식별과 설정 방법](docs/mcp-chat.md#프로젝트-자동-식별)
 3. 일별 저장을 설정하면 새 채팅에서도 별도 명령 없이 같은 프로젝트의 모든 채팅에서 관련 문답을 찾습니다. 한국 시간 기준 채팅별 하루 첫 질문에 최대 8,000자의 발췌를 전달합니다. “맥락 확인해줘”라고 하면 다시 읽습니다. 질문과 답변은 밤에 노트에 반영하며 “지금 저장해줘”로 앞당길 수 있습니다. [일별 수집과 맥락 조회](docs/daily-chat.md)
 4. **“이 프로젝트 저장 중지해줘”**는 새 수집과 자동 맥락 주입을 중지합니다. 기존 기록은 남습니다.
 
@@ -58,7 +58,7 @@ pip install -r requirements.txt
 python server.py
 ```
 
-MCP로 연결한 뒤 `get_system_status`에서 실제 vault를 확인합니다. Code 프로젝트 등록은 root·project_name·clients를 받고, Claude Chat 전용 등록은 project_name만 받습니다. Chat 전용 등록에는 Code 훅을 설치하지 않습니다. 과거 대화 export 가져오기는 앞으로의 저장과 별개입니다.
+MCP로 연결한 뒤 `get_system_status`에서 실제 vault를 확인합니다. Code 프로젝트 등록에는 `project_root`, `project_name`, `clients`를 전달합니다. 폴더 없는 채팅은 `project_name`과 실제 `service`를 전달합니다. 이전 호출과의 호환성을 위해 `service`를 생략하면 `claude`가 적용됩니다. Chat 전용 등록에는 Code 훅을 설치하지 않습니다. 과거 대화 export 가져오기는 앞으로의 저장과 별개입니다.
 
 ## 핵심 도구
 
@@ -66,6 +66,7 @@ MCP로 연결한 뒤 `get_system_status`에서 실제 vault를 확인합니다. 
 | --- | --- |
 | 프로젝트의 현재 기록 방식 확인 | `get_project_recording_guide` |
 | MCP Chat 신규 등록 / 기존 프로젝트 설정 | `register_chat_project`, `configure_project_chat` |
+| 서비스 연결 / 프로젝트 자동 식별 및 첫 질문 조회 | `select_recording_source`, `resolve_recording_project` |
 | ZIP 없는 과거 대화 텍스트 보존 / 수집 범위 | `import_chat_history`, `list_imported_chat_history` |
 | MCP Chat 입력 저장·맥락 조회 / 답변 저장 | `sync_project_chat`, `save_project_reply` |
 | 프로젝트 선택·중지·재개 | `register_recording_project`, `set_project_recording` |

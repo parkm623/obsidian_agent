@@ -8,6 +8,7 @@ from pathlib import Path
 
 from obsidian_agent.record_io import atomic, checked, digest, encoded, now, read_json
 from obsidian_agent.record_store import RecordStore, delivery_id
+from obsidian_agent.project_identity import relay_sources, valid_service
 from obsidian_agent.shared_work import project_lock
 
 KST = timezone(timedelta(hours=9))
@@ -29,27 +30,36 @@ def daily_enabled(vault):
     return policy_path(vault).is_file()
 
 
-def select_source(vault, project_id, service, source_project):
+def select_source(vault, project_id, service, source_project, *, require_daily=True):
     """Add one explicitly selected source; do not replace an existing project's binding."""
     from obsidian_agent.record_io import recording_lock
     store = RecordStore(vault, project_id)
-    if (not isinstance(service,str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,63}',service)
+    if (not valid_service(service)
             or not isinstance(source_project,str) or not source_project.strip() or len(source_project)>512):
         raise ValueError('Provide the source service and its exact project or workspace ID')
     with recording_lock(store.vault):
-        if not store.registry.get(project_id)['enabled'] or not daily_enabled(vault):
-            raise ValueError('An active project with daily recording enabled is required')
+        daily = daily_enabled(store.vault)
+        if not store.registry.get(project_id)['enabled'] or (require_daily and not daily):
+            raise ValueError('An active project in the selected recording mode is required')
         path = policy_path(store.vault)
-        policy = read_json(path)
-        scopes = policy['sources'].setdefault(project_id,{})
+        if daily:
+            policy = read_json(path)
+            sources = policy['sources']
+        else:
+            rows = store.registry.list()
+            sources = relay_sources(rows)
+        scopes = sources.setdefault(project_id,{})
         if service in scopes and scopes[service] != source_project:
             raise ValueError('This service already has a different selected source project')
-        if any(pid != project_id and sources.get(service)==source_project for pid,sources in policy['sources'].items()):
+        if any(pid != project_id and mapping.get(service)==source_project for pid,mapping in sources.items()):
             raise ValueError('This source project is already assigned to a different Obsidian project')
         added = service not in scopes
         if added:
             scopes[service] = source_project
-            atomic(path,encoded(policy))
+            if daily:
+                atomic(path,encoded(policy))
+            else:
+                store.registry.bind_relay_source(rows, project_id, scopes)
     return dict(project_id=project_id,service=service,source_project=source_project,added=added)
 
 
@@ -111,7 +121,8 @@ def _linked_note(store, catalog, client, session, url, conversation_id):
 
 
 def read_note_context(vault, project_id, session, client, *, url=None, conversation_id=None,
-                      force=False, state_workspace=None, query='', max_chars=8000, exclude_record_id=None):
+                      force=False, state_workspace=None, query='', max_chars=8000, exclude_record_id=None,
+                      check_scope=None):
     """Read a linked note or recover project context for a new chat once per KST day."""
     if not isinstance(query, str) or type(max_chars) is not int or not 512 <= max_chars <= 8000:
         raise ValueError('Provide a text query and a context limit of 512..8000 characters')
@@ -187,6 +198,8 @@ def read_note_context(vault, project_id, session, client, *, url=None, conversat
         if not text:
             return dict(already_read=False, text='', status='note_unavailable')
         text = text[:max_chars]
+        if check_scope is not None:
+            check_scope()
         atomic(marker,encoded(dict(day=day,note_path=rel,read_at=now(),manual=force)))
         return dict(already_read=False, note_path=rel, text=text)
 
@@ -297,7 +310,7 @@ def catch_up_dialogue(vault, project_id, service, source_project, chat_id, title
 def _selected_chat(vault, project_id, service, source_project, chat_id, title):
     store = RecordStore(vault, project_id)
     policy = read_json(policy_path(store.vault))
-    if (not re.fullmatch(r'[a-z][a-z0-9_-]{0,63}',service) or not store.registry.get(project_id)['enabled'] or not source_project
+    if (not valid_service(service) or not store.registry.get(project_id)['enabled'] or not source_project
             or policy['sources'].get(project_id, {}).get(service) != source_project):
         raise ValueError('Source project is not selected')
     url = None
