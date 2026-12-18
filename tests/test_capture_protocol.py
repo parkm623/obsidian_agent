@@ -38,6 +38,36 @@ class CaptureProtocolTests(RecordCase):
     def test_mcp_checks_then_writes_only_requested_note(self):
         asyncio.run(self.round_trip())
 
+    def test_review_through_cli_then_mcp_is_idempotent(self):
+        from obsidian_agent.capture_status import get_capture_status
+        from obsidian_agent.record_hooks import RecordHookAdapter
+        RecordHookAdapter(self.vault).handle(encoded(dict(
+            cwd=str(self.repo), session_id='s1', turn_id='t1', hook_event_name='Stop')), 'codex')
+        chat, = get_capture_status(self.vault, self.pid)['chats']
+        issue, = chat['missing_details']
+        args = dict(project_id=self.pid, source_conversation_id=chat['source_conversation_id'],
+                    evidence=dict(kind='empty_final', record_id=issue['record_id'], turn_id='t1',
+                                  session_id='s1', final_text=''))
+        result = subprocess.run([sys.executable, *self.args, 'capture-review', '--input', '-'],
+                                env=self.env, input=json.dumps(args).encode(), capture_output=True, timeout=45)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertTrue(json.loads(result.stdout)['changed'])
+        asyncio.run(self.repeat_review(args))
+
+    async def repeat_review(self, args):
+        server = StdioServerParameters(command=sys.executable, env=self.env, args=self.args)
+        async with stdio_client(server, errlog=subprocess.DEVNULL) as streams, ClientSession(*streams) as session:
+            await session.initialize()
+            repeat = await session.call_tool('record_capture_review', args)
+            self.assertFalse(repeat.isError, repeat.content)
+            self.assertFalse((repeat.structuredContent or json.loads(repeat.content[0].text))['changed'])
+            rejected = await session.call_tool('record_capture_review', dict(args, ignore=True))
+            self.assertTrue(rejected.isError)
+            result = await session.call_tool('get_capture_status', dict(project_id=self.pid))
+            self.assertFalse(result.isError, result.content)
+            status = result.structuredContent or json.loads(result.content[0].text)
+            self.assertEqual(status['chats'][0]['reviewed_empty_finals'], 1)
+
     async def round_trip(self):
         server = StdioServerParameters(command=sys.executable, env=self.env, args=self.args)
         async with (

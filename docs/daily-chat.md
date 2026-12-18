@@ -51,6 +51,17 @@ CLI에서는 `python server.py capture-verify --input -`로 JSON을 표준 입�
 
 상태 조회와 대조는 저장을 실행하지 않는다. 수동 저장 요청 또는 승인된 예약 수집 때만 재처리한다. `can_flush=false`이면 중지 여부와 오류를 먼저 확인한다. 충돌 시 원문과 개인 편집본을 보존하고, 수신 기록 오류는 검증된 백업과 대조한다. 재처리 후 다시 조회해 저장 건수·대기열·노트 반영을 확인한다. 점검 결과를 노트로 남기려면 요청받은 프로젝트에만 `refresh_capture_note`를 사용한다.
 
+### 확인된 항목의 경고 해소
+
+실제 서비스에서 원본을 대조했고 사용자가 결과 반영을 요청한 경우에만 `record_capture_review(project_id, source_conversation_id, evidence)`를 사용한다. CLI에서는 `python server.py capture-review --input -`에 같은 인자를 JSON으로 전달한다. 프로젝트와 원본 채팅 ID는 `get_capture_status`에서 확인한다. 관리 노트 문구, 저장된 대화에서 다시 계산한 값, 답변을 찾지 못했다는 사실로 대조 결과를 만들지 않는다.
+
+- **전달된 본문 대조**에는 `kind="visible_messages"`, `conversation_url`과 `messages`를 전달한다. Claude 또는 ChatGPT 원본 주소와 그 대화에서 확인한 사용자 입력 및 최종 답변 전체를 오래된 순서로 사용한다. 각 항목은 `role`과 `sha256`만 포함한다. 복사한 본문의 CRLF를 LF로 바꾼 뒤 공백과 서식을 그대로 유지하고 UTF-8 바이트의 SHA-256을 소문자 16진수로 계산한다. 저장된 발화와 순서·역할·본문이 일치해야 한다. 발화가 추가·교체되면 기존 대조는 새 범위에 적용되지 않는다.
+- **빈 최종 답변**은 실제 대화에서 해당 차례의 최종 출력이 정확히 0자였을 때만 등록한다. `kind="empty_final"`, `missing_details`의 `record_id`, 원본에서 확인한 `session_id`와 `turn_id`, `final_text=""`를 전달한다. 해당 수신 기록 한 건에만 적용한다. 답변을 확인할 수 없거나 아직 생성 중이면 경고를 유지한다.
+
+등록 뒤 상태를 다시 조회하고 요청받은 경우에만 `refresh_capture_note`로 갱신한다. `reviewed_message_count`와 `reviewed_empty_finals`는 대조가 적용된 건수다. `missing_details`와 `missing_bodies`는 미해결 항목만 센다. 대조 전 발췌 문답, 저장 대기, 노트 충돌은 별개로 점검한다. 다른 분기나 첨부까지 검증한 것으로 해석하지 않는다.
+
+볼트 루트의 `.obsidian_agent/capture-reviews/<프로젝트 ID>/`에 대상 식별자, 대조 범위와 출처의 해시, 확인 시각을 별도로 보관한다. 발화 본문과 원본 주소는 이 파일에 복사하지 않는다. 동일한 대조를 반복해도 기록은 한 건이다. 파일이 손상됐거나 대조 기록 없이 프로젝트 ZIP만 복원했다면 해당 경고가 다시 표시된다.
+
 ## ChatGPT 전용 숨김 탭에서 이전 문답 읽기
 
 1. 이번 검사에서 등록 프로젝트 소속이 확인된 ChatGPT 채팅만 대상으로 한다. 기본 연결의 마지막 페이지까지 읽은 결과가 `need_older`이고 `next_cursor`가 비었을 때만 탭을 연다. `cua.createBrowserTab("iab", 원래_채팅_URL, {visible:false})`로 작업 전용 탭을 새로 만든다. 해당 채팅의 정식 주소는 `https://chatgpt.com/c/<chat_id>`이다. 숨김 탭을 만들 수 없거나 로그인을 요구하면 해당 채팅을 보류하고 나머지 대상으로 진행한다. 자동 실행 중에는 로그인 창을 표시하거나 사용자의 탭·데스크톱·클립보드를 조작하지 않는다.

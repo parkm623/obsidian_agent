@@ -50,7 +50,12 @@ def _body(report):
             label = f'{p}-{c}' if p and c else chat['source_conversation_id'][:10]
             title = chat['title'] if chat['title_origin'] == '원래 제목' else '제목 미수집'
             name = f"{label} · {_safe_label(chat['service'])} · {_safe_label(title)}"
-            summary = [name, _STATUS[chat['status']], _time(chat['last_saved_at']), _NOTE[chat['note_state']]]
+            state = _STATUS[chat['status']]
+            if chat.get('reviewed_message_count'):
+                state += f" · 원본 대조 {chat['reviewed_message_count']}건"
+            if chat.get('reviewed_empty_finals'):
+                state += f" · 빈 답변 확인 {chat['reviewed_empty_finals']}건"
+            summary = [name, state, _time(chat['last_saved_at']), _NOTE[chat['note_state']]]
             lines.append('| ' + ' | '.join(summary) + ' |')
             counts = [label, chat['message_count'], chat['pending_count'], chat['retry_count'],
                       chat['pending_pair_count'], chat['missing_bodies'], chat['attachment_only_count']]

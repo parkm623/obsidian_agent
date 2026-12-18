@@ -70,7 +70,7 @@ MCP로 연결한 뒤 `get_system_status`에서 실제 vault를 확인합니다. 
 | MCP Chat 입력 저장·맥락 조회 / 답변 저장 | `sync_project_chat`, `save_project_reply` |
 | 프로젝트 선택·중지·재개 | `register_recording_project`, `set_project_recording` |
 | 저장 상태와 등록 목록 | `get_recording_status`, `list_recording_projects` |
-| 채팅별 자동 저장 상태·누락 대조·상태 노트 | `get_capture_status`, `verify_chat_capture`, `refresh_capture_note` |
+| 채팅별 자동 저장 상태·누락 대조·상태 노트 | `get_capture_status`, `verify_chat_capture`, `record_capture_review`, `refresh_capture_note` |
 | 원문 읽기·명시적 가져오기 | `list_records`, `read_record`, `import_project_records` |
 | 대화 목록·원본 채팅 구분·이어 읽기·일반 Markdown 내보내기 | `list_project_conversations`, `list_source_conversations`, `read_project_conversation`, `export_project_conversations` |
 | Claude 내보내기 미리보기·선택 가져오기 | `preview_claude_export`, `import_selected_claude_records` |
@@ -90,9 +90,12 @@ CLI는 같은 서비스에 UTF-8 JSON 인자를 전달합니다. 예: `python se
 |---|---|---|
 | 등록된 프로젝트의 수신 기록과 대기열 점검 | `get_capture_status(project_id)` | `capture-status` |
 | 실제로 확인한 발화 구간과 대조 | `verify_chat_capture(project_id, source_conversation_id, chat_id, messages)` | `capture-verify` |
+| 원본에서 확인한 대조 결과를 자동 점검에 반영 | `record_capture_review(project_id, source_conversation_id, evidence)` | `capture-review` |
 | Obsidian에 점검 결과를 생성하거나 갱신 | `refresh_capture_note(project_id)` | `capture-note` |
 
-조회와 대조는 파일을 쓰지 않습니다. `capture-note`는 요청한 시점의 결과를 **저장 상태/프로젝트명.md**에 기록합니다. 표에는 이미 발급된 고정 번호를 쓰며, 번호가 없으면 채팅 ID 앞부분을 표시합니다. 자동 생성 영역을 직접 편집한 경우 덮어쓰기를 중단하며 아래의 ‘내 메모’는 보존합니다. 이 노트는 기존 프로젝트 백업 ZIP 범위 밖에 있습니다.
+`capture-status`와 `capture-verify`는 읽기 전용입니다. 사용자가 요청한 경우 `capture-review`로 대조 결과를 등록합니다. 대조가 끝난 발화에는 ‘원본 대조’, 실제 최종 답변이 0자였던 항목에는 ‘빈 답변 확인’과 건수가 표시됩니다. 다른 누락이나 노트 충돌은 계속 표시합니다.
+
+`capture-note`는 요청한 시점의 결과를 **저장 상태/프로젝트명.md**에 기록합니다. 표에는 이미 발급된 고정 번호를 쓰며, 번호가 없으면 채팅 ID 앞부분을 표시합니다. 자동 생성 영역을 직접 편집한 경우 덮어쓰기를 중단하며 아래의 ‘내 메모’는 보존합니다. 상태 노트와 대조 기록은 프로젝트 ZIP과 그룹·번호 백업에서 제외됩니다.
 
 | 표시 | 판단 근거 |
 |---|---|

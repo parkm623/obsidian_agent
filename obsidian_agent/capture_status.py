@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import NamedTuple
 
+from obsidian_agent.capture_review import apply_reviews
 from obsidian_agent.conversation_catalog import (
     catalog_inputs, conversation_key, current_messages, iter_conversations, service_name,
 )
@@ -210,7 +211,7 @@ def _sources(store, rows, events):
             attachment_binaries_verified=False, complete_transcript_verified=False,
             note_state=_note_state(store, manifest, cid, records),
         )
-        yield CaptureSource(_state_and_actions(result), visible, queued_messages, records + extra)
+        yield CaptureSource(result, visible, queued_messages, records + extra)
 
 
 def _receipt_errors(store, rows):
@@ -246,7 +247,7 @@ def get_capture_status(vault, project_id):
     report['retry_count'] = sum(r['record_id'] in events for r in rows)
     report['pending_count'] = len(events) - report['retry_count']
     try:
-        chats = [source.report for source in _sources(store, rows, events)]
+        chats = [_state_and_actions(apply_reviews(store, source)) for source in _sources(store, rows, events)]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         errors.append('projection_error')
         return dict(report, record_count=len(rows), status='attention', can_flush=False, chats=[])

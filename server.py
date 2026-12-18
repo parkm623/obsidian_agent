@@ -349,6 +349,19 @@ def verify_chat_capture(project_id: str, source_conversation_id: str, chat_id: s
 
 
 @_group_tool
+def record_capture_review(project_id: str, source_conversation_id: str, evidence: dict) -> dict:
+    """On explicit request only, record a completed comparison against an independent original.
+    Never derive evidence from saved messages or notes. For every visible user/final assistant message
+    in order, use evidence={kind:'visible_messages',conversation_url:actualURL,messages:[{role,sha256}]}.
+    Hash UTF-8 bytes after converting CRLF to LF, without trimming. For an observed zero-length final use
+    {kind:'empty_final',record_id,session_id,turn_id,final_text:''}. Never assume absence means empty.
+    This does not import messages, certify attachments or refresh the capture note.
+    """
+    from obsidian_agent.capture_review import record_capture_review as review
+    return review(VAULT_PATH, project_id, source_conversation_id, evidence)
+
+
+@_group_tool
 def refresh_capture_note(project_id: str) -> dict:
     """Publish a Korean capture status snapshot only for an explicitly requested project.
     Preserves personal notes and refuses edited generated sections. Does not save pending messages.
