@@ -101,6 +101,25 @@ class IdentityProtocolTests(RecordCase):
         self.assertEqual(len(self.store.verified_rows()), 1)
         self.assertFalse((self.vault / '.obsidian_agent/display-numbers.json').exists())
 
+    def test_bound_chat_can_start_without_a_service_chat_id_over_stdio(self):
+        asyncio.run(self.bound_chat())
+
+    async def bound_chat(self):
+        async with stdio_client(self.server, errlog=subprocess.DEVNULL) as streams, ClientSession(*streams) as client:
+            init = await client.initialize()
+            self.assertNotIn('team-id', init.instructions)
+            response = await client.call_tool('get_project_recording_guide', {'project_id': self.pid})
+            guide = response.structuredContent or json.loads(response.content[0].text)
+            self.assertIn('other-ai', guide.get('project_bootstraps', {}))
+            args = dict(service='other-ai', source_project='team-id', query='cobalt')
+            self.assert_unresolved(await self.call(client, **dict(args, service='claude'), new_chat=True))
+            result = await self.call(client, **args, new_chat=True)
+            self.assertEqual(result['policy_revision'], guide['policy_revision'])
+            self.assertIn('private cobalt decision', result['text'])
+            again = await self.call(client, **args, conversation_key=result['conversation_key'])
+            self.assertTrue(again['already_read'])
+            self.assertEqual(again['text'], '')
+
     async def source_requests(self, args):
         async with stdio_client(self.server, errlog=subprocess.DEVNULL) as streams, ClientSession(*streams) as client:
             await client.initialize()

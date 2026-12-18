@@ -120,6 +120,11 @@ def _linked_note(store, catalog, client, session, url, conversation_id):
                     return chat
 
 
+def new_context_key():
+    """Correlation key for reads only. It carries no source or transcript identity."""
+    return 'ctx-' + uuid.uuid4().hex
+
+
 def read_note_context(vault, project_id, session, client, *, url=None, conversation_id=None,
                       force=False, state_workspace=None, query='', max_chars=8000, exclude_record_id=None,
                       check_scope=None):
@@ -313,6 +318,8 @@ def _selected_chat(vault, project_id, service, source_project, chat_id, title):
     if (not valid_service(service) or not store.registry.get(project_id)['enabled'] or not source_project
             or policy['sources'].get(project_id, {}).get(service) != source_project):
         raise ValueError('Source project is not selected')
+    if isinstance(chat_id, str) and re.fullmatch(r'ctx-[0-9a-f]{32}', chat_id):
+        raise ValueError('A context lookup key cannot identify a source chat')
     url = None
     if service in CHAT_URLS:
         chat_id = str(uuid.UUID(chat_id))

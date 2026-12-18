@@ -15,13 +15,18 @@ from obsidian_agent.recording_policy import CONTEXT_NOTICE
 from obsidian_agent.search_scope import group_read
 
 
+_REFERENCE = re.compile(r'(\d+차|v\d+(?:\.\d+)*)(?:에서|으로|은|는|이|가|을|를|과|와|도|에|의)?')
+
+
 def _terms(query):
     # Bound work for pasted files. Common Korean particles often differ between turns.
     terms = {}
     for token in re.findall(r'\w+(?:[.-]\w+)*', query[:4096].casefold()):
         if len(token) > 80 or len(token) < 2:
             continue
-        token = re.sub(r'(?<=[가-힣][가-힣])(?:에서|으로|은|는|이|가|을|를|과|와|도|에)$', '', token)
+        reference = _REFERENCE.fullmatch(token)
+        token = reference[1] if reference else re.sub(
+            r'(?<=[가-힣][가-힣])(?:에서|으로|은|는|이|가|을|를|과|와|도|에)$', '', token)
         terms[token] = None
         if len(terms) == 16:
             break
@@ -37,6 +42,7 @@ class Passage:
     position: tuple
     score: int
     match: tuple
+    reference: bool
 
     def line(self, numbers, budget):
         src = self.row['source']
@@ -68,6 +74,10 @@ class Passage:
 
 def _exchanges(project, cid, records, classification, terms, exclude_record_id=None):
     """Keep a matching question beside the answer, within a single native chat."""
+    # A roadmap can contain many more general query terms than the actual
+    # request. Keep a specific phase/version in view, excluding 17차 for 7차.
+    references = [re.compile(r'(?<![a-z0-9])' + re.escape(t) + r'(?![a-z0-9]|\.\d)', re.I)
+                  for t in terms if _REFERENCE.fullmatch(t)]
     question = None
     for position, row, msg in visible_messages(records, classification):
         if row['record_id'] == exclude_record_id or not msg['text'].strip():
@@ -75,8 +85,9 @@ def _exchanges(project, cid, records, classification, terms, exclude_record_id=N
         body = msg['text']
         folded = body.casefold()
         hits = [term for term in terms if term in folded]
-        match = _match(body, hits[0]) if hits else None
-        item = Passage(project, cid, row, msg, position, len(hits), match or (0, 0))
+        reference = next((m for pattern in references if (m := pattern.search(body))), None)
+        match = reference.span() if reference else (_match(body, hits[0]) if hits else None)
+        item = Passage(project, cid, row, msg, position, len(hits), match or (0, 0), bool(reference))
         if question:
             previous = question.row['source'].get('turn_id')
             current = row['source'].get('turn_id')
@@ -114,7 +125,10 @@ def _render(exchanges, pid, numbers, max_chars):
 
     def rank(exchange):
         last = exchange[-1]
-        return (max(p.score for p in exchange), last.project['project_id'] == pid,
+        request = exchange[0]
+        user_match = request.reference and request.message['role'] == 'user'
+        return (request.score if user_match else 0, any(p.reference for p in exchange),
+                max(p.score for p in exchange), last.project['project_id'] == pid,
                 last.row.get('received_at', '~'), last.position)
 
     # Take a representative hit from each chat before filling with further hits.

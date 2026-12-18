@@ -1,4 +1,5 @@
 """Automatic context for a new chat must leave originals and backups intact."""
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ from obsidian_agent.group_drive import GroupDrive
 from obsidian_agent.mcp_chat import McpChat
 from obsidian_agent.project_groups import ProjectGroups
 from obsidian_agent.record_io import atomic, encoded
+from tests.helpers import load_server
 from tests.record_helpers import RecordCase
 
 
@@ -28,8 +30,26 @@ class AutoContextBackupTests(RecordCase):
         atomic(policy_path(self.vault), encoded({'sources': {self.pid: {'claude': 'selected'}}}))
 
     def read_new_chat(self):
+        policy = policy_path(self.vault).read_bytes()
         context = read_note_context(self.vault, self.pid, 'new-chat', 'codex', query='keyword')
         self.assertIn('cobalt keyword', context['text'])
+
+        config = self.root / 'test.toml'
+        config.write_text('', encoding='utf-8')
+        server = load_server(self.vault, config)
+        guide = server.get_project_recording_guide(self.pid)
+        self.assertIn('claude', guide.get('project_bootstraps', {}))
+        bootstrap = guide['project_bootstraps']['claude']
+        self.assertEqual(len(bootstrap.splitlines()), 1)
+        self.assertIn('selected', bootstrap)
+        first = asyncio.run(server.resolve_recording_project(
+            service='claude', source_project='selected', new_chat=True, query='keyword'))
+        self.assertTrue(first['resolved'])
+        self.assertEqual(first['project_id'], self.pid)
+        self.assertFalse(first['already_read'])
+        self.assertIn('cobalt keyword', first['text'])
+        self.assertEqual(policy_path(self.vault).read_bytes(), policy)
+        self.assertFalse(list((self.vault / '.obsidian_agent/daily-chat').glob('*/pending/*.json')))
 
     def test_new_chat_preserves_originals_groups_and_numbers(self):
         configure_default(self.vault, 'folder', 'job')

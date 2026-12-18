@@ -5,9 +5,9 @@ from obsidian_agent.record_context import build_context
 from obsidian_agent.record_io import atomic, digest, encoded, now, read_json
 from obsidian_agent.record_store import RecordStore
 from obsidian_agent.record_views import project_records
-from obsidian_agent.project_identity import valid_service
+from obsidian_agent.project_identity import resolve_project, valid_service
 from obsidian_agent.recording_policy import (
-    POLICY_REVISION, daily_instructions, fallback_instructions, guide_instructions, relay_instructions,
+    POLICY_REVISION, daily_bootstrap, daily_instructions, fallback_instructions, guide_instructions, relay_instructions,
 )
 from obsidian_agent.shared_work import project_lock
 
@@ -78,7 +78,15 @@ class McpChat:
         if enabled:
             sources = (read_json(policy_path(self.store.vault))['sources'].get(self.store.project_id, {})
                        if daily else registration.get('relay_sources', {}))
+        bootstraps = {}
+        if daily and capture_mode == 'mcp-chat':
+            for service, source in sources.items():
+                if resolve_project(self.store.vault, service, source_project=source, project_id=self.store.project_id):
+                    line = daily_bootstrap(service, source)
+                    if line:
+                        bootstraps[service] = line
         return dict(project_id=self.store.project_id, project_name=registration['project_name'], selected_sources=sources,
+                    project_bootstraps=bootstraps,
                     capture_mode=capture_mode, state=state, recording_ready=state == 'active',
                     relay_required=state == 'active' and capture_mode == 'mcp-chat' and not daily,
                     instructions=instructions, guide_revision=digest(instructions.encode('utf-8')),

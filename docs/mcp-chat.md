@@ -21,7 +21,13 @@ Codex, Claude, ChatGPT, Gemini 등 모든 클라이언트에 연결 시 같은 M
 
 일별 모드의 서비스 연결은 기존 `.obsidian_agent/daily-chat.json`의 `sources`를 사용한다. 기존 `select_daily_chat_source`도 유효하다. 매 입력 모드의 연결은 `.obsidian_agent/projects.json`의 해당 등록에 `relay_sources`로 저장한다. 두 모드의 연결은 분리되어 있으며 매 입력 모드에서 서비스를 연결해도 야간 수집이 켜지지 않는다. CLI는 `project-resolve`와 `project-bind`를 지원하며 클라이언트 작업 폴더를 자동으로 받을 수 없으므로 실제 `cwd` 또는 `source_project`를 전달한다.
 
-앱에 따라 MCP 초기 지침을 모델에 전달하지 않거나 프로젝트 ID를 제공하지 않을 수 있다. 이런 경우에만 등록 응답의 짧은 `chat_setup.instructions` 또는 `configure_project_chat`의 `instructions`를 해당 프로젝트에 사용한다. `get_project_recording_guide`는 최신 동작 지침을 조회한다. 기존 프로젝트 지침은 새 채팅에서 실제 호출을 검증한 뒤에 정리한다.
+### 프로젝트 정보가 자동으로 전달되지 않는 경우
+
+일별 모드에서 초기 지침이나 프로젝트 ID가 모델에 전달되지 않는 앱은 `get_project_recording_guide(project_id)`의 `project_bootstraps`에서 해당 서비스의 한 줄을 사용한다. [Claude 설정과 검증](claude-project-instructions.md)을 참고한다. 이 조회는 클라이언트 설정을 변경하지 않는다. 서비스와 고유 ID가 한 프로젝트에만 연결되어 있고 해당 프로젝트가 활성 상태일 때만 문구를 제공한다. 문구에 들어가는 ID에는 영문자, 숫자, 밑줄, 마침표, 콜론과 하이픈만 허용한다. Code 훅으로 맥락을 받는 앱에는 추가 문구가 필요 없다.
+
+이 문구는 새 채팅 첫 질문에서만 `resolve_recording_project`에 `service`, `source_project`, `new_chat=true`, `query`를 전달한다. 실제 채팅 ID를 알면 `conversation_key`로 함께 보낸다. 생략하면 서버가 `ctx-`로 시작하는 임의의 조회용 키를 발급한다. 다음 한국 날짜의 첫 질문이나 명시적 재조회에는 반환받은 키와 동일한 출처를 사용하고 `new_chat`은 생략한다. 식별만 하려면 키와 `new_chat`을 모두 생략한다. 같은 채팅에서 매번 새 키를 요청하면 서버는 첫 질문을 구별할 수 없다.
+
+조회는 기존 일별 조회 표시만 남긴다. 임시 키를 실제 서비스의 원문 수집 ID로 쓰지 않는다. 앱이 도구를 호출하지 않으면 서버가 자동으로 대화를 전달할 수 없다. 매 입력 모드에서는 기존 등록 응답의 `chat_setup.instructions` 또는 `configure_project_chat`의 `instructions`를 계속 사용한다.
 
 과거 채팅의 서비스 원문을 가져오려면 별도로 export를 사용할 수 있지만, **현재·이후 대화 저장을 시작하는 데 export는 필요 없다.** 신규 등록은 과거 채팅을 수집하지 않는다. 모델이 읽고 요약한 과거 대화를 검증된 서비스 원문으로 저장하지 않는다.
 

@@ -7,7 +7,7 @@ from urllib.parse import unquote, urlsplit
 import anyio
 from mcp import McpError, types
 
-from obsidian_agent.daily_chat import daily_enabled, read_note_context
+from obsidian_agent.daily_chat import daily_enabled, new_context_key, read_note_context
 from obsidian_agent.mcp_chat import McpChat
 from obsidian_agent.project_identity import resolve_project
 from obsidian_agent.record_io import read_json
@@ -50,9 +50,11 @@ async def client_workspace(ctx):
 
 
 async def identify(settings, service, *, ctx=None, cwd=None, source_project=None, project_id=None,
-                   conversation_key=None, query='', force=False, capture_mode='mcp-chat'):
+                   conversation_key=None, query='', force=False, capture_mode='mcp-chat', new_chat=False):
     if capture_mode not in ('code-hooks', 'mcp-chat'):
         raise ValueError('Use code-hooks or mcp-chat')
+    if type(new_chat) is not bool:
+        raise ValueError('new_chat must be a boolean')
     try:
         root = await client_workspace(ctx)
     except (TimeoutError, McpError, OSError, ValueError, anyio.EndOfStream, anyio.ClosedResourceError):
@@ -74,6 +76,16 @@ async def identify(settings, service, *, ctx=None, cwd=None, source_project=None
         if setup.exists() and service in read_json(setup).get('installed_clients', []):
             capture_mode = 'code-hooks'
 
+    if new_chat:
+        # This is a daily, explicitly bound chat entry point. Never let a missing
+        # client chat ID turn a lookup into a relay, hook delivery or registration.
+        if not daily or source_project is None or capture_mode != 'mcp-chat':
+            return unresolved()
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError('Provide the first user question when starting a chat')
+        if conversation_key is None:
+            conversation_key = new_context_key()
+
     def check_scope():
         if resolve() != registration or daily_enabled(vault) != daily:
             raise ScopeChanged('Project binding changed')
@@ -87,6 +99,7 @@ async def identify(settings, service, *, ctx=None, cwd=None, source_project=None
             result.update(instructions=DAILY_FOLLOWUP if conversation_key is not None else FIRST_QUESTION,
                           relay_required=False)
             if conversation_key is not None:
+                result['conversation_key'] = conversation_key
                 workspace = settings.config.get('chat_context_workspaces', {}).get(pid, {}).get(service)
                 result.update(read_note_context(vault, pid, conversation_key, service, query=query, force=force,
                                                 state_workspace=workspace, check_scope=check_scope))

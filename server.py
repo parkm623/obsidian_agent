@@ -117,6 +117,8 @@ def get_project_recording_guide(project_id: str, capture_mode: str = 'mcp-chat')
     """Read current project-scoped recording instructions before each relay turn; never registers/enables a project.
 
     Keep existing chat/turn keys across reads. capture_mode is mcp-chat or code-hooks; hooks must not duplicate relay.
+    For daily clients missing project metadata, project_bootstraps contains a single startup line per
+    verified service. Use only the matching line in that exact native project. Nothing is installed.
     A stopped/unconfigured result is not permission to record. This reads instructions, not conversation content.
     """
     return McpChat(VAULT_PATH, project_id).guide(capture_mode)
@@ -291,18 +293,21 @@ async def resolve_recording_project(service: str, cwd: str | None = None, source
                                     project_id: str | None = None, conversation_key: str | None = None,
                                     query: str = '', force: bool = False,
                                     capture_mode: Literal['mcp-chat', 'code-hooks'] = 'mcp-chat',
-                                    ctx: Context | None = None) -> dict:
+                                    ctx: Context | None = None, new_chat: bool = False) -> dict:
     """Identify the registered project on any AI client. Never guess identifiers or auto-register.
 
     Use the client's single local MCP root, observed absolute cwd or selected native source_project
     ID for this service. All evidence must agree. project_id only checks a match.
-    Omit conversation_key for a read-only identity check. In daily mode pass a stable
+    Omit conversation_key and new_chat for a read-only identity check. In daily mode pass a stable
     conversation_key and first question as query to retrieve context once per Korean day.
+    For a bound project's startup line, use new_chat=true only at the first question, with
+    service, source_project and query. If the native chat ID is unavailable, omit conversation_key.
+    Reuse the returned key for later reads in this chat. A generated ctx- key is never a service ID.
     If resolved=false, stop. Do not fall back to project lists or unscoped reads.
     """
     return await identify(SETTINGS, service, ctx=ctx, cwd=cwd, source_project=source_project,
                           project_id=project_id, conversation_key=conversation_key, query=query,
-                          force=force, capture_mode=capture_mode)
+                          force=force, capture_mode=capture_mode, new_chat=new_chat)
 
 
 @_group_tool

@@ -13,7 +13,7 @@
 
 미등록 프로젝트는 기본 비활성입니다. 기존 Codex·Claude Code 훅은 지원 이벤트를 수집하는 별도 경로입니다. MCP Chat은 도구에 실제 전달된 내용만 저장하며, 프로젝트 지침 적용과 실제 도구 호출 확인을 구분합니다.
 
-Claude Desktop의 대화 연결과 제목 동기화는 [MCP 대화 기록 안내](docs/mcp-chat.md)를 따릅니다.
+Claude Desktop에서 프로젝트 ID가 자동으로 전달되지 않으면 [Claude 프로젝트에 한 줄 설정하기](docs/claude-project-instructions.md)를 따릅니다. 조회 범위와 저장 규칙은 MCP가 관리합니다. [대화 연결과 제목 동기화](docs/mcp-chat.md)도 지원합니다.
 
 ## Obsidian에서 읽기와 그래프
 

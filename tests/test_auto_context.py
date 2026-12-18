@@ -61,6 +61,23 @@ class AutoContextTests(RecordCase):
         self.assertIn('성운계획 결론은 청색', text)
         self.assertLessEqual(len(text), 512)
 
+    def test_explicit_phase_finds_the_user_request_before_a_general_roadmap(self):
+        self.add('work', '7차 개발에서 같은 프로젝트 전체를 참고해줘', turn='1')
+        self.add('work', '7차 결과를 푸시해줘', turn='2')
+        self.add('work', '17차 기본 검색 범위 다른 프로젝트 참고', turn='3')
+        roadmap = dict(self.source('4'), event_name='Stop', session_id='work')
+        roadmap['messages'][0].update(role='assistant', text='7차 기본 검색 범위 다른 프로젝트 참고 ' * 50)
+        self.store.append(encoded(roadmap), roadmap)
+        text = self.prompt('fresh', '7차 때 기본 검색 범위가 뭐였지? 다른 프로젝트 참고', limit=512)
+        self.assertIn('7차 개발에서 같은 프로젝트 전체', text)
+        self.assertLessEqual(len(text), 512)
+
+    def test_version_match_is_centered_and_does_not_prefer_a_longer_version(self):
+        self.add('one', '배포계획 ' + 'x' * 1500 + ' v2.1 결정은 금요일 ' + 'y' * 900)
+        self.add('one', '배포계획 V2.10 일정은 월요일 ' * 60, turn='2')
+        text = self.prompt('new', 'V2.1 배포계획 일정', limit=512)
+        self.assertIn('v2.1 결정은 금요일', text)
+
     def test_match_in_question_keeps_its_answer_ahead_of_unrelated_messages(self):
         self.add('old', 'aurora 배포 요일은?')
         answer = dict(self.source(), event_name='Stop', session_id='old', turn_id='1')
