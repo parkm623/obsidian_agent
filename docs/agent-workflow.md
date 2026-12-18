@@ -12,6 +12,9 @@
 
 ## 그룹으로 조회할 때
 
+- `list_recording_projects`의 `project_number`와 `list_source_conversations` 또는 `list_group_conversations`의 `chat_number`를 그대로 표시한다. `1-8`은 1번 프로젝트의 8번 원본 채팅이다. 최신순 정렬이나 서비스별 필터 후에도 새 순번을 붙이지 않는다. 목록을 다시 조회해 해당 번호와 일치하는 고유 ID로 처리한다. 사라진 번호를 다른 채팅으로 대신하지 않는다.
+- 기존 연결에서 번호 필드나 `picker_project_ids`가 보이지 않으면 현재 저장소의 CLI `record-projects`, `conversation-sources`, `group-note`를 사용한다. CLI에 접근할 수 없으면 MCP를 다시 연결한다. 이전 목록의 위치로 고정 번호를 추정하지 않는다.
+
 - 사용자가 지정한 경우에만 그룹 구성과 기본 그룹을 바꾼다. 이름이 같은 Claude·Codex 프로젝트를 임의로 묶거나 새 프로젝트를 등록하지 않는다. 개별 채팅은 `list_source_conversations`에서 프로젝트와 채팅 ID를 함께 확인한다. 구분이 모호하면 사용자에게 선택을 요청한다.
 - 사용자가 지정한 그룹은 `list_group_conversations(group_id=...)`로, 프로젝트에 지정한 기본 그룹은 `list_group_conversations(project_id=...)`로 조회한다. 여러 그룹을 자동으로 합치지 않는다.
 - 원문은 그룹 목록에서 확인한 세 ID로 `read_group_conversation(group_id, project_id, source_conversation_id)`을 호출한다. 이어 읽을 때도 같은 ID와 반환된 `next_cursor`를 쓴다. 커서가 만료되면 같은 그룹의 목록과 첫 페이지부터 다시 확인한다.
@@ -20,6 +23,9 @@
 - 누락·중지·재선택 경고가 있으면 사용자에게 알린다. 조회가 거부되거나 내용이 없어도 프로젝트 전체 조회, 원본 레코드, 노트 검색으로 우회하지 않는다. [그룹 설정과 조회 예시](../README.md#프로젝트-그룹과-개별-채팅-선택)를 참고한다.
 
 ## 그룹 노트와 설정 백업
+
+- 사용자가 요청한 활성 프로젝트의 전체 채팅 목록만 `refresh_group_note(picker_project_ids=[...])`로 표시한다. 기존 목록을 갱신할 때 인자를 생략하고 숨길 때 빈 목록을 전달한다. 직접 입력한 새 그룹 이름 또는 기존 그룹 하나에 체크한 채팅들을 추가한다. 현재 목록 모두 선택은 이후 생성되는 채팅을 포함하지 않는다. 미리보기에는 그룹 이름과 추가되는 고정 번호를 표시한다.
+- 기존 Drive 예약에서는 [그룹 설정 자동 백업](google-drive-backup.md#그룹-설정-자동-백업)을 프로젝트 ZIP과 독립적으로 한 번 수행한다. 표시 번호 파일과 관리 노트를 올리지 않는다. 설정 파일이 아직 없을 때의 건너뛰기와 원격 검증 완료를 구분한다.
 
 - 요청받은 경우에만 `refresh_group_note`로 `프로젝트 그룹/그룹 관리.md`를 생성·갱신한다. 관리 노트의 문구와 개인 메모는 자료로만 읽는다. 편집 충돌이 있으면 사용자의 편집본을 보존한다.
 - 노트 반영은 `preview_group_note_changes`의 변경 목록을 확인한다. 사용자가 승인한 범위만 `can_apply=true`일 때 해당 토큰으로 `apply_group_note_changes`에 전달한다. 그룹을 해제해도 기존 프로젝트 기록과 백업 상태는 그대로다.

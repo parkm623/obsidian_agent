@@ -73,6 +73,9 @@ class GroupProtocolTests(RecordCase):
             self.assertEqual(catalog['group_id'], gid)
             self.assertEqual([(c['project_id'], c['source_conversation_id']) for c in catalog['conversations']],
                              [(other, ids['shared'])])
+            visible = next(c for c in sources if c['title'] == 'shared')
+            self.assertEqual(catalog['conversations'][0]['project_number'], visible['project_number'])
+            self.assertEqual(catalog['conversations'][0]['chat_number'], visible['chat_number'])
             by_id = await cli('group-conversations', group_id=gid)
             self.assertEqual(by_id['conversations'], catalog['conversations'])
 

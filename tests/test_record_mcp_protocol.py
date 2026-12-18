@@ -154,8 +154,13 @@ class McpProtocolTests(RecordCase):
                 self.assertEqual(len({c['source_conversation_id'] for c in shared}), 2)
                 self.assertCountEqual([(c['service'], c['message_count'], c['pending_pair_count']) for c in shared],
                                       [('Claude', 2, 0), ('other-ai', 0, 1)])
-                for source in sources:
-                    self.assertEqual(set(source), compact_keys - {'conversation_id'} | {'source_conversation_id'})
+                projects = call(35, 'list_recording_projects')
+                self.assertEqual([(p['project_id'], p['project_number']) for p in projects],
+                                 [(self.reg['project_id'], 1), (registered['registration']['project_id'], 2), (pid, 3)])
+                for n, source in enumerate(sources, start=1):
+                    self.assertEqual(set(source), compact_keys - {'conversation_id'}
+                                     | {'source_conversation_id', 'chat_number', 'project_number'})
+                    self.assertEqual((source['project_number'], source['chat_number']), (3, n))
                 result = subprocess.run(
                     [sys.executable, '-B', '-X', 'utf8', server_path, 'conversation-sources', '--input', '-'],
                     input=json.dumps({'project_id': pid}).encode(), capture_output=True, env=env, timeout=20)

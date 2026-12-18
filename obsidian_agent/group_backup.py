@@ -33,10 +33,14 @@ def _counts(settings):
     return dict(group_count=len(settings['groups']), default_count=len(settings['defaults']))
 
 
+def _backup_bytes(settings):
+    return encoded(dict(format=_FORMAT, version=1, settings=settings, sha256=digest(encoded(settings))))
+
+
 def _write_new(path, settings):
     if path.exists():
         raise ValueError('Select a new JSON file. Existing files cannot be overwritten')
-    raw = encoded(dict(format=_FORMAT, version=1, settings=settings, sha256=digest(encoded(settings))))
+    raw = _backup_bytes(settings)
     # expected=None also refuses a file created between the existence check and publication.
     guarded_atomic(path, raw, expected=None, backup_dir=path.parent)
     return dict(path=str(path), sha256=digest(raw), **_counts(settings))

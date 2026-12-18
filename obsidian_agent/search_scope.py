@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from obsidian_agent.conversation_access import read_source_page, source_snapshot, source_summary
+from obsidian_agent.display_numbers import assign_numbers
+from obsidian_agent.project_registry import ProjectRegistry
 from obsidian_agent.project_groups import ProjectGroups, chat_reference
 from obsidian_agent.record_io import digest, encoded
 
@@ -91,8 +93,18 @@ def group_read(vault, group_id=None, project_id=None):
 
 def list_group_conversations(vault, group_id=None, project_id=None):
     with group_read(vault, group_id, project_id) as scope:
+        registrations = ProjectRegistry(vault).list()
         conversations = [dict(project_id=p['project_id'], project_name=p['project_name'], **source_summary(chat))
                          for p, chat, _ in scope.sources()]
+        # Allocate from the allowed subset only. Never enumerate other chats to fill number gaps.
+        if conversations:
+            selected = {}
+            for chat in conversations:
+                selected.setdefault(chat['project_id'], []).append(chat)
+            projects, numbers = assign_numbers(vault, registrations, selected)
+            for chat in conversations:
+                pid = chat['project_id']
+                chat.update(project_number=projects[pid], chat_number=numbers[pid][chat['source_conversation_id']])
         conversations.sort(key=lambda chat: chat['last_received_at'], reverse=True)
         return dict(group_id=scope.group['group_id'], revision=scope.group['revision'],
                     conversations=conversations, warnings=scope.warnings)

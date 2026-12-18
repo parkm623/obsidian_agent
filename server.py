@@ -62,6 +62,8 @@ mcp = FastMCP('Obsidian Records', instructions=(
     'Use view="compact" on list_project_conversations and read_project_conversation for ordinary browsing. '
     'Follow next_cursor for exact source messages. Use view="full" to check record IDs before linking chats. '
     'Use list_source_conversations to identify individual chats in a linked conversation. '
+    'Always display the saved project_number and project-local chat_number, including after filtering. '
+    'Resolve both numbers from fresh listings to full IDs before changing membership. '
     'Only change groups, membership or defaults on explicit user request. Group changes do not register '
     'projects or change recording or Drive backup. Within one selected group, use list_group_conversations '
     'and read_group_conversation to browse, search_group_messages to find literal text, and '
@@ -285,11 +287,12 @@ def list_project_conversations(project_id: str, view: Literal['full', 'compact']
 
 @mcp.tool()
 def list_source_conversations(project_id: str) -> list[dict]:
-    """List original chats separately even when linked. Each source_conversation_id identifies one
-    chat within the project. It does not restrict read_project_conversation to that chat.
+    """List original chats separately, allocating persistent local numbers as needed.
+    Show project_number-chat_number. Use the matching full source_conversation_id for group membership.
+    read_project_conversation can include other linked chats.
     """
-    from obsidian_agent.conversation_access import list_source_conversations as list_sources
-    return list_sources(VAULT_PATH, project_id)
+    from obsidian_agent.display_numbers import numbered_sources
+    return numbered_sources(VAULT_PATH, project_id)
 
 
 @mcp.tool()
@@ -421,10 +424,13 @@ def read_group_message_context(group_id: str, project_id: str, source_conversati
 
 
 @_group_tool
-def refresh_group_note() -> dict:
-    """Create or refresh 프로젝트 그룹/그룹 관리.md only on explicit user request. This writes the note."""
+def refresh_group_note(picker_project_ids: list[str] | None = None) -> dict:
+    """Write 프로젝트 그룹/그룹 관리.md on request. For the optional checklist pass only requested
+    active project IDs. This shows all their stored original chat titles. Pass [] to hide the list.
+    Omit to keep the current picker scope. Never overwrite unapplied changes.
+    """
     from obsidian_agent.group_notes import refresh_group_note as refresh
-    return refresh(VAULT_PATH)
+    return refresh(VAULT_PATH, picker_project_ids)
 
 
 @_group_tool
@@ -490,7 +496,9 @@ def get_recording_status(project_id: str) -> dict:
 
 @mcp.tool()
 def list_recording_projects() -> list[dict]:
-    return service.registry.list()
+    """Show registered projects with stable project_number, allocating local numbers as needed."""
+    from obsidian_agent.display_numbers import numbered_projects
+    return numbered_projects(VAULT_PATH)
 
 
 @mcp.tool()

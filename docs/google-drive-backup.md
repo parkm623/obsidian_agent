@@ -4,13 +4,13 @@
 데스크톱용 Drive 로그인이나 동기화 폴더는 사용하지 않는다.
 
 - 대상 볼트: `C:/Users/minso/Desktop/Min/Dev/github/ai-vault`
-- 대상 목록: 실행 시 `review/drive_backup_targets.py <vault> --automation-id obsidian-drive`의 결과를 읽는다. 목록이 비었으면 업로드하지 않는다.
+- 프로젝트 대상은 실행 시 `review/drive_backup_targets.py <vault> --automation-id obsidian-drive`로 조회한다. 목록이 비면 프로젝트 ZIP만 건너뛴다. 그룹 설정은 별도로 확인한다.
 - 기존 승인 프로젝트: `obsidian-agent-pilot` (`f0a7cb5e-67e5-4667-8f97-d8e279e120c4`). 새로운 프로젝트는 사용자가 명시적으로 등록할 때 함께 편입된다.
 - Drive 폴더: https://drive.google.com/drive/folders/1J65SqxpVlAUbEDQLBm_fXK6IM-xiD8dS
 - 로컬 작업 위치: `review/backup-rehearsal-data/` (Git 제외)
 - Python: `C:/Users/minso/AppData/Local/Python/pythoncore-3.14-64/python.exe`
 
-## 실행 절차
+## 프로젝트 ZIP 실행 절차
 
 아래 절차를 대상 목록의 **각 프로젝트별로** 수행한다. 읽기만으로 미등록 프로젝트를 등록하거나 과거의 다른 프로젝트를 일괄 편입하지 않는다. 한 프로젝트의 실패로 다른 프로젝트를 완료로 표시하지 않는다.
 
@@ -29,6 +29,27 @@
 기존 백업은 자동 삭제하지 않는다. 볼트 원본이나 작업 현황을 백업 작업의 부수 효과로 편집하지 않는다. 로그인/권한 오류가 나면 성공으로 기록하지 말고 사용자에게 알린다. Drive 인증정보를 로컬 파일에서 추출하지 않는다.
 
 상태 근거는 볼트의 `.obsidian_agent/backup-status/<project_id>/`에 별도로 저장한다. 이 상태 파일은 원문을 바꾸지 않으며 백업 ZIP 자체에는 포함되지 않는다. `separate_backup_verified`와 `restore_test_verified`는 검증된 스냅샷이 있다는 뜻이다. 이후 수집분은 `records_not_in_snapshot`으로 구분하며, 이후 변경된 노트나 미수집 첨부까지 백업됐다는 뜻이 아니다. 예약 기동 확인과 예약 실행에서 새 ZIP 업로드·복구 완료도 별도로 표시한다.
+
+## 그룹 설정 자동 백업
+
+그룹 백업을 추가한 `obsidian-drive` 예약에서 실행마다 한 번 확인한다. 프로젝트 ZIP이 없거나 이미 검증됐거나 일부 프로젝트 처리가 실패해도 이 절차는 독립적으로 진행한다. 그룹 백업의 성공과 실패도 프로젝트별 상태와 분리해 보고한다.
+
+저장한 그룹 이름, 프로젝트와 채팅의 고유 ID, 선택 범위, 기본 그룹을 일반 그룹 설정 내보내기와 같은 JSON으로 올린다. 채팅 본문과 제목 목록, 체크박스 관리 노트, 개인 메모, 표시 번호 파일, 등록·Drive 정책 파일은 포함하지 않는다. 그룹을 한 번도 저장하지 않았다면 건너뛴다. 마지막 그룹을 삭제해 빈 설정이 저장되었다면 그 상태도 백업한다.
+
+저장소 루트에서 위 Python으로 실행한다. `<vault>`는 승인된 볼트 절대 경로, `<folder>`는 위에서 승인한 Drive 폴더 ID, `<work>`는 `review/backup-rehearsal-data/group-settings/<실행시각>/`의 새 절대 경로다. 폴더를 미리 만들지 않는다.
+
+1. `python -m obsidian_agent.group_drive <vault> --automation-id obsidian-drive --folder-id <folder> prepare <work>`를 실행한다. `action=skipped`이면 이유를 기록하고 그룹 작업만 종료한다. 활성 정책이 없거나 예약·폴더가 다르면 업로드하지 않는다. `action=lookup`이면 다음으로 진행한다.
+2. `previous_file_id`가 있으면 해당 Drive 파일을 확인한다. 승인 폴더 안에서 `name`이 정확히 같은 파일도 찾는다. 파일명은 `obsidian-group-settings-<SHA256>.json`으로 같은 설정에는 같은 이름을 쓴다. 기존 파일이 있으면 다시 올리지 않고 4단계에서 검증한다. 이전 업로드 결과가 불명확하면 먼저 원격 목록을 대조한다. 조회 오류, 권한 문제, 파일 충돌이 있으면 중복 업로드를 피하고 실패로 보고한다.
+3. 원격 파일이 없을 때만 업로드 직전에 `python -m obsidian_agent.group_drive <vault> --automation-id obsidian-drive --folder-id <folder> check <work>`로 정책·설정·파일을 재확인한다. 이전 검증본이 실제로 사라진 것이 확인된 경우에만 `--missing-file-id <previous_file_id>`를 덧붙인다. `action=upload`가 나오면 연결된 Drive의 `upload_file`로 응답의 `path` 파일 하나를 `folder_id`에 `name` 그대로 올린다. 변환하지 않고 `application/json`을 사용한다.
+4. `get_file_metadata`로 실제 파일 ID, 부모 폴더, 이름, 바이트 수를 확인한다. Drive가 SHA256을 제공하면 함께 대조한다. `fetch(download_raw_file=true, include_base64=false)`로 원격 원본을 `<work>/downloaded-from-drive.json`에 받는다. 내려받은 원본과 실제 메타데이터를 사용해 아래 명령을 실행한다. 다운로드 URL을 로그에 남기지 않는다.
+
+```text
+python -m obsidian_agent.group_drive <vault> --automation-id obsidian-drive --folder-id <folder> verify <work> <work>/downloaded-from-drive.json --file-id <id> --parent-id <parent> --name <name> --size <bytes>
+```
+
+`action=verified`일 때만 다운로드 해시와 복원 미리보기 성공을 보고한다. 기존 파일 재검증과 새 업로드를 구분한다. 오류가 나면 작업을 성공으로 기록하지 않는다. 설정이 바뀌었다면 새 작업 폴더에서 다시 준비한다. 자동화는 운영 설정을 복원하거나 이전 사본을 삭제하지 않는다.
+
+`python -m obsidian_agent.group_drive <vault> --automation-id obsidian-drive --folder-id <folder> status`로 현재 설정과 대상에 해당하는 과거 검증 기록을 조회한다. 근거는 볼트의 `.obsidian_agent/group-drive-status/`에 저장된다. 실제 원격 파일 존재 여부와 복원 가능 여부는 이후 달라질 수 있다. 복원할 때는 원하는 JSON을 볼트 밖에 내려받고 [그룹 설정 복원 절차](../README.md#그룹-설정-백업과-복원)를 따른다.
 
 ## 범위와 실행 조건
 

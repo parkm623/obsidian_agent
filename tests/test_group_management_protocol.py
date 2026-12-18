@@ -61,7 +61,9 @@ class GroupManagementProtocolTests(RecordCase):
             exported = await call('export_group_settings', destination=str(self.backup))
             self.assertEqual(Path(exported['path']), self.backup)
             self.assertEqual(exported['sha256'], sha256(self.backup.read_bytes()).hexdigest())
-            self.rename_in_note(await call('refresh_group_note'))
+            generated = await call('refresh_group_note', picker_project_ids=[self.pid])
+            self.assertEqual(generated['picker_project_ids'], [self.pid])
+            self.rename_in_note(generated)
             edit = await call('preview_group_note_changes')
             self.assertTrue(edit['can_apply'], edit)
             for bad in ({}, dict(preview_token=edit['preview_token'], dry_run=True)):
