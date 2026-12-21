@@ -1,5 +1,7 @@
 # Google Drive 백업
 
+[새 PC 자동 복원](new-pc-restore.md)은 이 폴더에 저장한 프로젝트 ZIP과 그룹·번호 JSON을 사용한다. 새 PC의 Google 인증은 읽기 전용이고 기존 예약 업로드와 독립적이다.
+
 명시적으로 등록하고 Drive 백업 대상으로 설정된 프로젝트를 ChatGPT/Codex에 연결된 Google Drive 플러그인으로 각각 ZIP으로 올린다.
 데스크톱용 Drive 로그인이나 동기화 폴더는 사용하지 않는다.
 
@@ -17,7 +19,9 @@
 1. 대상 목록을 현재 설정에서 읽는다. 각 항목의 `project_id`, `folder_id`, `automation_id`, `archive_prefix`를 그대로 사용한다. 프로젝트 기록 중지, 정책 중지, 등록된 대상 폴더/예약과 현재 정책 불일치 시 목록에서 제외된다. 정책 파일 오류는 실패로 보고하고 이름이나 폴더를 추측하지 않는다.
 2. `review/backup-rehearsal-data/<project_id>/<한국날짜-실행시각>/` 형태의 새 작업 폴더를 정한다. 기존 폴더는 덮어쓰지 않는다. 서로 다른 프로젝트의 ZIP·receipt·복구 폴더를 공유하지 않는다.
 3. `review/prepare_backup_rehearsal.py <vault> <project_id> <새 작업 폴더>`를 실행한다.
+   설치한 패키지에서는 `python -m obsidian_agent.portable_backup <vault> <project_id> <새 작업 폴더>`로 같은 결과를 만든다.
    `report.json`의 `local_restore_verified`가 true인지 확인한다. 원본이 복사 중 바뀌었으면 새 폴더로 한 번 재시도하고 계속 실패하면 보고한다.
+   `group_settings_invalid`가 true이면 개별 ZIP 백업을 계속하되 통합 복원은 미검증 상태로 보고한다. 그룹·번호 설정을 점검하고 새 ZIP과 JSON을 함께 준비한다. `group_settings_sha256`은 그 시점의 통합 JSON을 찾기 위한 값이다. JSON 자체는 아래의 별도 단계에서 검증한다.
 4. 같은 `project_id`와 `folder_id`에 해당하는 그날의 검증 백업만 중복 대상으로 판단한다. `.obsidian_agent/backup-status/<project_id>/`의 스냅샷 또는 로컬 `drive-receipt.json`과 Drive 파일 목록/ID를 대조한다. 다른 프로젝트의 같은 날짜 백업으로 건너뛰지 않는다. 기존 pilot 이름의 과거 ZIP도 receipt의 프로젝트 ID로 확인한다. 이전 실패/결과 불명 호출은 파일 목록과 기록부터 확인한다.
 5. 업로드 직전에 대상 목록을 다시 읽어 해당 `project_id`의 설정이 여전히 같은지 확인한다. 중지·대상 변경이면 업로드하지 않는다. Drive `upload_file`로 `selected-project.zip`을 `<archive_prefix>-YYYY-MM-DD-HHmm.zip` 이름으로 해당 `folder_id`에 올린다. ZIP 형식 그대로 보존한다.
 6. `get_file_metadata`로 파일 ID·폴더·크기를 확인하고, `fetch(download_raw_file=true, include_base64=false)`로 원격 파일을 내려받는다. 다운로드 URL은 기록이나 사용자 메시지에 노출하지 않는다.
@@ -60,9 +64,9 @@ python -m obsidian_agent.group_drive <vault> --automation-id obsidian-drive --fo
 
 현재 볼트의 `.obsidian_agent/drive-backup.json`에 승인된 기본 정책이 있다. 새 프로젝트 등록은 기록 설정과 Drive 대상 편입을 같은 등록 파일 쓰기로 처리한다. 반복 등록은 중복 예약을 만들지 않으며, 기존 미편입 프로젝트는 조회만으로 편입되지 않는다. 설정 응답의 `drive_backup.enrolled`와 `eligible_for_scheduled_backup`은 기존 예약의 대상이라는 뜻이다. 업로드·복구 완료는 별도 검증 필드로 확인한다. 최초 업로드는 다음 예정 실행에 수행되며 즉시 업로드를 뜻하지 않는다.
 
-포함: 선택 프로젝트의 수집 원문·receipt·노트·프로젝트 내부 보존 사본, Obsidian 그래프 설정, 현재 도구 설정 및 MCP 사용 지침의 참조 사본.
+프로젝트 ZIP은 해당 프로젝트의 수집 원문·receipt·노트·일반 첨부·보존 사본과 등록 설정을 담는다. 일일 저장 모드에서는 선택한 프로젝트의 서비스 연결만 포함한다. Drive 정책이 있으면 폴더와 예약 식별자, 활성화 여부와 신규 등록 기본값도 담는다. 같은 경로 아래에 따로 등록한 다른 프로젝트는 제외한다. 지원하는 Obsidian 기본 설정과 배포본에 있는 MCP 안내 문서는 참고용이며 자동으로 적용하지 않는다.
 
-제외: 다른 프로젝트, 수집하지 않은 대화/첨부, 레거시 hook 데이터베이스, 재생성 가능한 index, 전역 인증정보, 설치 프로그램과 실제 훅 설치. MCP 전달 텍스트가 서비스 원문과 일치하는지는 별도 미검증이다.
+다른 프로젝트의 원문, 수집하지 않은 대화와 첨부, 레거시 훅 데이터베이스, 재생성 가능한 인덱스, PC별 설정 파일과 인증 파일, 설치 프로그램, 훅 설치 상태는 제외한다. 원문이나 메모에 사용자가 직접 적은 비밀정보는 삭제하지 않으므로 백업 폴더의 접근 권한을 제한한다. 수집된 MCP 텍스트가 서비스 원문과 일치하는지는 별도 미검증이다.
 
 앱의 이 대화에 연결된 예약 작업이 매일 21:00 Asia/Seoul에 실행한다. PC와 앱이 실행 중이고 연결된 Drive를 사용할 수 있어야 한다. 앱이 꺼져 있는 동안의 실행이나 매 대화 즉시 백업을 보장하지 않는다. 예약 등록과 실제 예약 실행 성공은 별도로 확인한다.
 

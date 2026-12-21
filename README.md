@@ -51,6 +51,8 @@ projects/<프로젝트>/
 
 ## 설치
 
+새 PC에서 백업을 가져올 때는 [Google Drive 최초 복원](docs/new-pc-restore.md)을 먼저 진행합니다. 한 번 승인하면 빈 보관소에 프로젝트별 대화와 설정, 그룹, 고정 번호를 함께 복원합니다. 기존 보관소가 있으면 자동 복원은 Drive에 접속하지 않습니다.
+
 Python 3.11 이상과 기존 `requirements.txt` 의존성이 필요합니다. `obsidian_agent.toml`의 `vault_path`를 이미 존재하는 vault에 맞춥니다. 각 클라이언트의 `OBSIDIAN_AGENT_CONFIG`는 같은 설정 파일을 사용합니다.
 
 ```powershell

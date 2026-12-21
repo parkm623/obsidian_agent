@@ -24,6 +24,9 @@ from obsidian_agent.services import search_notes_in_vault
 from obsidian_agent.note_graph import build_note_graph, find_missing_links_in_graph, find_orphan_notes_in_graph
 
 SETTINGS = load_settings(Path(__file__).resolve().parent)
+if __name__ == '__main__' and len(sys.argv) == 1:
+    from obsidian_agent.drive_restore import bootstrap
+    bootstrap(SETTINGS)
 VAULT_PATH = SETTINGS.vault_path
 if not VAULT_PATH.is_dir():
     raise ValueError('Configure an existing vault before starting the server')

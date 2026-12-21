@@ -13,7 +13,8 @@ review/conversation-vault-change/portable/
 review/vault-organization-change/
 
 # Machine-local recordings, review snapshots, and generated analysis
-/review/
+/review/*
+!/review/prepare_backup_rehearsal.py
 /.ua/
 /.obsidian-recording-setup/
 /.codex/
