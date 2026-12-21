@@ -8,7 +8,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field
 from obsidian_agent.config import load_settings
 from obsidian_agent import sync_events
-from obsidian_agent.drive_sync import run_sync, sync_status
+from obsidian_agent.drive_sync import run_sync, sync_desktop_delivery, sync_status
 from obsidian_agent.record_api import RecordingService
 from obsidian_agent.record_store import RecordStore
 from obsidian_agent.record_import import import_export, inspect_claude_export, import_selected_claude_export
@@ -43,7 +43,12 @@ def _after_save(fn):
     @wraps(fn)
     def save(*args, **kwargs):
         result = fn(*args, **kwargs)
-        if sync_events.enabled(SETTINGS):
+        if isinstance(result, dict) and result.get('skipped') == 'daily_mode':
+            return result
+        if isinstance(result, dict) and result.get('desktop_relay') is True:
+            pid = args[0] if args else kwargs['project_id']
+            result['drive_sync'] = sync_desktop_delivery(SETTINGS, pid, result)
+        elif sync_events.enabled(SETTINGS):
             run_sync(SETTINGS, 'save')
         return result
     return save
@@ -177,7 +182,8 @@ def sync_project_chat(project_id: str, conversation_key: str, turn_key: str, use
                       service: str | None = None) -> dict:
     """At each input: save visible user text and read latest context. Optional previous visible reply corrects drafts.
 
-    Use a fresh unique conversation_key per chat, stable turn_key per user input/retry. Never invent service IDs.
+    For daily Claude Desktop use the resolved relay_key as conversation_key and service="claude" on every input.
+    Otherwise use a fresh unique conversation_key per chat. Keep turn_key stable per input/retry. Never invent IDs.
     Only transmit the current user's message, not injected historical context. Tool-relayed text is not a verified transcript.
     """
     return McpChat(VAULT_PATH, project_id).sync(conversation_key, turn_key, user_text,
@@ -190,7 +196,8 @@ def sync_project_chat(project_id: str, conversation_key: str, turn_key: str, use
 def save_project_reply(project_id: str, conversation_key: str, turn_key: str, assistant_text: str) -> dict:
     """Save prepared final reply before displaying it, using the same chat/turn keys as sync_project_chat.
 
-    Next input can relay the actual previous reply. Never claim final display equality or complete backup.
+    Daily Claude Desktop uses the same relay_key as conversation_key. On the next input relay the visible reply.
+    Never claim final display equality or complete backup.
     """
     return McpChat(VAULT_PATH, project_id).reply(conversation_key, turn_key, assistant_text)
 
@@ -358,6 +365,7 @@ async def resolve_recording_project(service: str, cwd: str | None = None, source
     For a bound project's startup line, use new_chat=true only at the first question, with
     service, source_project and query. If the native chat ID is unavailable, omit conversation_key.
     Reuse the returned key for later reads in this chat. A generated ctx- key is never a service ID.
+    When relay_required=true use relay_key for both storage calls on every Claude Desktop turn.
     If resolved=false, stop. Do not fall back to project lists or unscoped reads.
     """
     sync_events.before_chat(SETTINGS, service, conversation_key, new_chat=new_chat)

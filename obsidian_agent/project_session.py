@@ -8,10 +8,13 @@ import anyio
 from mcp import McpError, types
 
 from obsidian_agent.daily_chat import daily_enabled, new_context_key, read_note_context
+from obsidian_agent import desktop_relay
 from obsidian_agent.mcp_chat import McpChat
 from obsidian_agent.project_identity import resolve_project
 from obsidian_agent.record_io import read_json
-from obsidian_agent.recording_policy import DAILY_FOLLOWUP, FIRST_QUESTION, POLICY_REVISION, UNRESOLVED_NOTICE
+from obsidian_agent.recording_policy import (
+    DAILY_FOLLOWUP, DESKTOP_FOLLOWUP, FIRST_QUESTION, POLICY_REVISION, UNRESOLVED_NOTICE,
+)
 
 
 class ScopeChanged(ValueError):
@@ -77,8 +80,7 @@ async def identify(settings, service, *, ctx=None, cwd=None, source_project=None
             capture_mode = 'code-hooks'
 
     if new_chat:
-        # This is a daily, explicitly bound chat entry point. Never let a missing
-        # client chat ID turn a lookup into a relay, hook delivery or registration.
+        # A generated context key is never a service chat ID or a recording key.
         if not daily or source_project is None or capture_mode != 'mcp-chat':
             return unresolved()
         if not isinstance(query, str) or not query.strip():
@@ -103,6 +105,19 @@ async def identify(settings, service, *, ctx=None, cwd=None, source_project=None
                 workspace = settings.config.get('chat_context_workspaces', {}).get(pid, {}).get(service)
                 result.update(read_note_context(vault, pid, conversation_key, service, query=query, force=force,
                                                 state_workspace=workspace, check_scope=check_scope))
+                if (service == 'claude' and capture_mode == 'mcp-chat' and source_project is not None
+                        and not desktop_relay.is_desktop(conversation_key)):
+                    check_scope()
+                    try:
+                        key = desktop_relay.issue(chat, source_project, conversation_key)
+                    except (OSError, ValueError):
+                        # A read-only vault can still supply context, never permission to record.
+                        key = None
+                        result.update(recording_ready=False, recording_error='desktop_session_unavailable')
+                    if key:
+                        result.update(relay_key=key, relay_required=True, recording_ready=True,
+                                      capture_cadence='per_turn', complete_transcript_verified=False,
+                                      instructions=DESKTOP_FOLLOWUP + DAILY_FOLLOWUP)
         else:
             guide = chat.guide(capture_mode)
             result.update(instructions=guide['instructions'], relay_required=guide['relay_required'],

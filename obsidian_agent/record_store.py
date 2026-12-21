@@ -95,11 +95,13 @@ class RecordStore:
         encoded(source)  # Reject non-JSON values before writing anything.
         return source
 
-    def append(self, raw, source, *, migration=False):
+    def append(self, raw, source, *, migration=False, check_scope=None):
         if not isinstance(raw, bytes) or len(raw) > 32 * 1024 * 1024:
             raise ValueError('Expected at most 32 MiB of source bytes')
         source = self.validate_source(source)
         with recording_lock(self.vault):
+            if check_scope is not None:
+                check_scope()
             if migration and source['kind'] != 'migration':
                 raise ValueError('Migration requires legacy provenance')
             if not migration and not self.registry.get(self.project_id)['enabled']:

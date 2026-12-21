@@ -9,6 +9,15 @@
 3. Claude 프로젝트의 **지침 편집**에서 기존 Obsidian 연동 문구를 보관하고 해당 부분만 새 한 줄로 바꿉니다. 다른 지침은 그대로 둡니다. 프로젝트 ID는 비밀번호가 아니며 복사된 문구의 실제 설치 위치를 서버에서 확인할 수 없으므로 해당 프로젝트에서만 사용합니다.
 4. 새 채팅에서 이전 결정에 관해 평소처럼 질문합니다. 도구 사용 내역에서 **Resolve recording project**가 호출됐는지, 결과의 `resolved`가 참이고 `project_id`가 의도한 프로젝트인지 확인합니다. 참고할 문답이 있는 경우 `text`에 발췌가 들어옵니다. Claude 자체 검색 결과만 보이면 연동을 확인할 수 없습니다. 실패 시 기존 문구로 되돌립니다.
 
-MCP가 검색 범위, 재조회 시점과 저장 방법을 안내합니다. 서버가 발급하는 `ctx-` 키는 이 채팅의 일별 조회에만 사용합니다. 이 호출은 대화 원문을 저장하거나 백업을 실행하지 않습니다. 실제 원문 저장은 [기존 일별 수집 절차](daily-chat.md)를 따릅니다.
+## 일별 맥락 조회와 매 문답 저장
+
+기존 한 줄을 그대로 사용합니다. 서버 업데이트 후 Claude Desktop의 MCP를 다시 연결하고 같은 프로젝트에서 새 채팅을 시작합니다. 사용자가 연결한 Claude 프로젝트가 활성 상태이고 MCP 대화 기록이 설정돼 있어야 합니다. `get_project_recording_guide`의 `per_turn_services`에서 `claude`를 확인합니다. 기록 설정이 없는 경우 사용자가 선택한 프로젝트에 한해 `configure_project_chat`으로 활성화할 수 있습니다.
+
+1. 첫 질문의 `resolve_recording_project` 결과에서 `cadence=daily`, `capture_cadence=per_turn`과 `relay_required=true`를 확인합니다. 하루 첫 질문의 검색과 매번 하는 저장은 주기가 다릅니다. 조회만으로는 문답이 저장되지 않습니다.
+2. 첫 질문부터 매번 Claude가 `sync_project_chat`으로 사용자 입력을 보내고 출력 직전에 `save_project_reply`로 최종 작성본을 보냅니다. 두 호출의 `conversation_key`에는 응답의 **relay_key**를 사용합니다. 조회용 `ctx-` 키와 저장용 키 모두 Claude의 실제 채팅 ID로 사용할 수 없습니다.
+3. 두 호출 모두 `saved=true`이면 전달된 본문을 보존했습니다. `notes_updated=true`이면 노트도 반영됐습니다. `drive_sync.status=synced`이면 해당 수신 기록이 Drive 동기화 목록과 일치합니다. `pending`이면 다음 저장이나 연결 시 다시 시도합니다. `disabled` 또는 `not_enrolled`이면 전송되지 않습니다. 별도 ZIP 백업은 기존 일정을 따릅니다.
+4. 다음 질문에서 직전 답변을 볼 수 있으면 Claude가 실제 표시된 본문을 함께 보냅니다. 작성본과 다른 경우 두 버전을 보존합니다. 원문 수집 때 채팅 주소와 문답 경계가 확인되면 같은 내용은 건너뜁니다. 주소가 없고 같은 문답이 발견되면 실제 채팅을 확인한 뒤 연결합니다.
+
+도구 사용 승인 창이 나타날 수 있습니다. Claude가 도구를 호출하지 않거나 권한이 거부되면 해당 본문을 받지 못합니다. 마지막 답변은 출력 전 작성본만 남을 수 있습니다. 실제 서비스 원문과 첨부까지 수집했는지는 [일별 수집 절차](daily-chat.md)에 따라 별도로 확인합니다.
 
 매 입력마다 대화를 전달하는 설치에서는 기존 `chat_setup.instructions` 또는 `configure_project_chat`의 `instructions`를 사용합니다.

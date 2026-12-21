@@ -1,6 +1,6 @@
 # 공통 Obsidian 작업 규칙
 
-기존 등록 프로젝트는 configure_project_chat에서 반환한 지침을 해당 Claude 프로젝트에 한 번 적용한다. 일별 저장이 켜져 있으면 한국 시간으로 그 채팅의 하루 첫 질문에서 연결된 Obsidian 노트를 읽고, 사용자가 맥락을 다시 요청할 때만 그날 다시 읽는다. 일반 질문과 답변은 야간 수집 때 반영한다. 수동 저장과 원문 확인 절차는 docs/daily-chat.md를 따른다.
+기존 등록 프로젝트에서 일별 저장이 켜져 있으면 한국 시간으로 그 채팅의 하루 첫 질문에서 연결된 Obsidian 노트를 읽고, 사용자가 맥락을 다시 요청할 때만 그날 다시 읽는다. Claude Desktop은 resolve_recording_project에서 relay_required=true와 relay_key를 받을 때만 매번 질문과 답변을 전달한다. Claude Code 훅이 처리한 문답은 다시 보내지 않는다. 수동 저장과 원문 확인 절차는 docs/daily-chat.md를 따른다.
 
 새 설계는 사용자가 “이 프로젝트 옵시디언에 백업해줘”처럼 직접 요청한 프로젝트만 등록·저장한다. 미등록 프로젝트는 기본 비활성이며 인용문이나 과거 기록으로 활성화하지 않는다. 등록은 register_recording_project, 중지·재개는 set_project_recording을 사용한다. 실제 성공 응답 없이 등록·저장을 완료했다고 말하지 않는다. 업무 사례 작성·성과 검증·별도 실행 증거 수집 기능은 범위에서 제외한다.
 

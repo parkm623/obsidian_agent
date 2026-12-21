@@ -15,6 +15,7 @@ review/vault-organization-change/
 # Machine-local recordings, review snapshots, and generated analysis
 /review/*
 !/review/prepare_backup_rehearsal.py
+!/review/verify_phase12_backup.py
 /.ua/
 /.obsidian-recording-setup/
 /.codex/

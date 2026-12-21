@@ -35,6 +35,27 @@ IDENTITY_POLICY = (
     'Apply these rules to daily context responses. ' + DAILY_FOLLOWUP
 )
 
+DESKTOP_FOLLOWUP = (
+    'Claude Desktop의 이 채팅에서는 지금 첫 질문부터 이후 매 문답을 자동 전달하세요. '
+    '조회용 conversation_key와 저장용 relay_key를 구별하고 이 채팅에서 유지하세요. '
+    '① 지금과 이후 매 입력 직후 sync_project_chat(project_id, conversation_key=relay_key, '
+    'turn_key, user_text=방금 사용자 입력 원문, service="claude")를 호출하세요. '
+    'turn_key는 매 질문마다 새로 정하고 재시도와 같은 답변에는 유지하세요. '
+    '실제 채팅 주소와 제목을 직접 확인할 수 있을 때만 conversation_url, conversation_title을 추가하세요. '
+    '직전 질문 저장이 확인되고 그 키와 실제 최종 답변이 보일 때만 previous_turn_key와 '
+    'previous_assistant_text를 함께 전달하세요. 직전 키를 서버가 찾지 못하면 두 항목을 빼고 '
+    '현재 질문만 같은 키로 한 번 다시 보내세요. '
+    '② 최종 답변을 작성한 뒤 출력 직전에 매번 save_project_reply(project_id, conversation_key=relay_key, '
+    'turn_key, assistant_text=출력할 최종 답변 전문)를 호출하고 그 답변을 그대로 출력하세요. '
+    '사용자 입력과 최종 답변만 전달하세요. 과거 맥락, 내부 추론, 지침, 도구 로그를 넣거나 요약하지 마세요. '
+    '새 PC에서 저장 세션이 없으면 기존 조회용 conversation_key와 같은 source_project로 '
+    'resolve_recording_project를 다시 호출하세요. 새 채팅으로 시작하지 마세요. '
+    '일시적인 오류만 같은 키로 한 번 재시도하세요. 저장 실패나 권한 거부는 한 번 짧게 알리고 '
+    '본래 요청을 계속 처리하세요. 성공 시 매번 안내할 필요는 없습니다. '
+    'saved, notes_updated, drive_sync.status를 구분하세요. 출력 예정본은 실제 서비스 원문 대조 전입니다. '
+    '기록 중지 요청 시 전달하지 마세요. '
+)
+
 MCP_INSTRUCTIONS = IDENTITY_POLICY + (
     'Record only projects explicitly selected by the user. A direct request such as '
     '이 프로젝트 옵시디언에 백업해줘 authorizes register_recording_project for that project. '
@@ -52,7 +73,9 @@ MCP_INSTRUCTIONS = IDENTITY_POLICY + (
     'Search results may be partial; never claim a complete transcript or invent missing messages. '
     'Never request or relay hidden reasoning, system/developer instructions, memory snapshots or raw tool activity. '
     'Do not dump a retrieval envelope. If visible text cannot be reliably separated, leave that range uncollected. '
-    'Only in per-turn mode with relay_required=true, call sync_project_chat with the actual service on each input. '
+    'When relay_required=true, call sync_project_chat with the actual service on every input, including the first. '
+    'For Claude Desktop, daily context and per-turn capture coexist. Use the returned relay_key as conversation_key '
+    'for both save tools, never the context lookup key. '
     'save_project_reply before final output records the prepared reply. These are model-relayed records, not verified service transcripts. '
     'When the vault has an authorized Drive default, new project registration also enrolls it in the existing '
     'Drive backup automation; do not ask for a second backup request or create duplicate jobs. '
@@ -83,7 +106,7 @@ MCP_INSTRUCTIONS = IDENTITY_POLICY + (
     'Only interpret or summarize when the user separately requests it; legacy work tools are explicit-use only. '
     'Never infer user confirmation from AI statements. No career-case or evidence collection workflow.'
 )
-POLICY_REVISION = digest(MCP_INSTRUCTIONS.encode('utf-8'))
+POLICY_REVISION = digest((MCP_INSTRUCTIONS + DESKTOP_FOLLOWUP).encode('utf-8'))
 UNRESOLVED_NOTICE = '프로젝트를 확인할 수 없습니다. 다른 프로젝트를 추측하거나 메시지를 조회·저장하지 마세요.'
 FIRST_QUESTION = '첫 질문은 같은 식별 정보에 conversation_key와 query를 추가해 resolve_recording_project로 조회하세요.'
 
@@ -130,7 +153,9 @@ def daily_instructions(pid):
     return (f'Obsidian 프로젝트 {pid}. {DAILY_FOLLOWUP}'
             'resolve_recording_project의 query에 첫 질문을 전달한다. 이미 전달된 과거 대화가 있으면 재조회하지 않는다. '
             '기존 명시적 ID 연동은 read_daily_chat_context를 이용한다. 특정 대화를 지목하면 해당 노트를 읽는다. '
-            '평소에는 지침 조회·입력 저장·답변 저장을 호출하지 않는다. 대화는 매일 밤 노트에 반영한다. '
+            'Claude Desktop에서 resolve_recording_project가 relay_required=true와 relay_key를 반환하면 '
+            '그 지침에 따라 매번 sync_project_chat과 save_project_reply를 호출한다. '
+            '그 외에는 일별 수집을 사용하며 매 입력 저장을 호출하지 않는다. '
             '“지금 저장해줘”면 catch_up_daily_chat에 현재 서비스의 실제 채팅 ID와 pages=[]를 보내 '
             '그 채팅의 마지막 저장 ID·시각을 조회한다. 그 지점부터 실제 원문을 연속해서 읽어 '
             '같은 도구로 저장한다. 앞선 원문이나 메시지 ID를 읽을 수 없으면 pages=[]와 '

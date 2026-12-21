@@ -11,6 +11,7 @@ from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
 
 from obsidian_agent.daily_chat import policy_path, select_source
+from obsidian_agent.mcp_chat import McpChat
 from obsidian_agent.record_io import atomic, encoded
 from tests.record_helpers import RecordCase
 
@@ -32,8 +33,8 @@ class IdentityProtocolTests(RecordCase):
         src['messages'][0]['text'] = 'private cobalt decision'
         self.store.append(encoded(src), src)
 
-    async def call(self, client, **args):
-        result = await client.call_tool('resolve_recording_project', args)
+    async def call(self, client, tool='resolve_recording_project', **args):
+        result = await client.call_tool(tool, args)
         self.assertFalse(result.isError, result.content)
         return result.structuredContent or json.loads(result.content[0].text)
 
@@ -119,6 +120,47 @@ class IdentityProtocolTests(RecordCase):
             again = await self.call(client, **args, conversation_key=result['conversation_key'])
             self.assertTrue(again['already_read'])
             self.assertEqual(again['text'], '')
+
+    def test_claude_desktop_reads_once_and_records_each_turn_over_stdio(self):
+        select_source(self.vault, self.pid, 'claude', 'desktop-project')
+        McpChat(self.vault, self.pid).configure()
+        original, = self.store.verified_rows()
+        turns = [('cobalt 결정은 무엇이었어?', '코발트로 결정했어.'), ('왜 그랬어?', '기록에 이유는 없어.')]
+        relay = asyncio.run(self.desktop_turns(turns))
+        first, *added = self.store.verified_rows()
+        self.assertEqual(first, original)
+        self.assertEqual(len(added), 4)
+        self.assertEqual({r['source']['session_id'] for r in added}, {relay})
+        self.assertEqual([(m['role'], m['text']) for r in added for m in r['source']['messages']],
+                         [(role, text) for pair in turns for role, text in zip(('user', 'assistant'), pair)])
+        notes = [p.read_text(encoding='utf-8') for p in self.store.area.glob('대화/*.md')]
+        self.assertTrue(any(all(text in body for pair in turns for text in pair) for body in notes))
+
+    async def desktop_turns(self, turns):
+        async with stdio_client(self.server, errlog=subprocess.DEVNULL) as streams, ClientSession(
+            *streams, read_timeout_seconds=timedelta(seconds=20)
+        ) as client:
+            await client.initialize()
+            start = await self.call(client, service='claude', source_project='desktop-project',
+                                    new_chat=True, query=turns[0][0])
+            self.assertTrue(start['relay_required'])
+            self.assertTrue(start['conversation_key'].startswith('ctx-'))
+            self.assertNotEqual(start['relay_key'], start['conversation_key'])
+            self.assertIn('sync_project_chat', start['instructions'])
+            self.assertIn('save_project_reply', start['instructions'])
+            self.assertIn('private cobalt decision', start['text'])
+            self.assertEqual(len(self.store.list()), 1)
+            for n, (question, answer) in enumerate(turns, 1):
+                args = dict(project_id=self.pid, conversation_key=start['relay_key'], turn_key=f't{n}')
+                for tool, message in [('sync_project_chat', dict(service='claude', user_text=question)),
+                                      ('save_project_reply', dict(assistant_text=answer))]:
+                    saved = await self.call(client, tool, **args, **message)
+                    self.assertTrue(saved['saved'])
+                    self.assertTrue(saved['notes_updated'])
+                    self.assertNotIn('private cobalt decision', str(saved))
+                    retry = await self.call(client, tool, **args, **message)
+                    self.assertEqual(retry['record_id'], saved['record_id'])
+            return start['relay_key']
 
     async def source_requests(self, args):
         async with stdio_client(self.server, errlog=subprocess.DEVNULL) as streams, ClientSession(*streams) as client:

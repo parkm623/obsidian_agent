@@ -3,7 +3,7 @@ import base64
 import re
 import uuid
 from datetime import datetime, timezone, timedelta
-from itertools import chain, islice
+from itertools import chain, islice, pairwise
 from pathlib import Path
 
 from obsidian_agent.record_io import atomic, checked, digest, encoded, now, read_json
@@ -275,7 +275,7 @@ def catch_up_dialogue(vault, project_id, service, source_project, chat_id, title
         store, chat_id, url = _selected_chat(vault, project_id, service, source_project, chat_id, title)
         if visible_excerpt is not None:
             return _save_excerpt(store, service, source_project, chat_id, url, title, visible_excerpt)
-        _, stored = _source_history(store, service, chat_id, url, title)
+        _, stored, _ = _source_history(store, service, chat_id, url, title)
         last = stored[-1][1] if stored else {}
         return dict(status='checkpoint', saved=0, conversation_url=url, saved_message_count=len(stored),
                     last_saved_message_id=last.get('observed_message_id') or last.get('message_id'),
@@ -342,23 +342,27 @@ def _source_history(store, service, chat_id, url, title):
             return src['conversation_url'] == url and service_name(src).lower()==service
         return ((src['client'] == service and src['session_id'] == chat_id)
                 or (service == 'claude' and native_claude_chat(src) == chat_id))
-    group = next((g for g in group_conversations(rows, {}).values() if any(same_chat(r['source']) for r in g)), [])
+    groups = group_conversations(rows, {}).values()
+    group = next((g for g in groups if any(same_chat(r['source']) for r in g)), [])
     if url and not group and any(service_name(r['source']).lower()==service and
                          r['source'].get('conversation_title')==title and not r['source'].get('conversation_url')
                          for r in rows):
         raise ValueError('Existing note with unconfirmed source URL; check before importing')
     stored = [(r['source'],m) for _,r,m in current_messages(group) if m['role'] in ('user','assistant')]
-    return group, stored
+    return group, stored, groups
 
 
 def _save_excerpt(store, service, source_project, chat_id, url, title, excerpt):
     from obsidian_agent.conversation_excerpts import excerpt_state, validate_excerpt
     day, pairs = validate_excerpt(excerpt)
     with project_lock(store.vault, '_mcp_chat_' + store.project_id):
-        group, _ = _source_history(store, service, chat_id, url, title)
+        group, _, groups = _source_history(store, service, chat_id, url, title)
         _, known = excerpt_state(group)
         fresh = [p for p in pairs if known.match(day,p) is None]
         if fresh:
+            if service == 'claude':
+                from obsidian_agent.desktop_relay import check_unbound_overlap
+                check_unbound_overlap(groups, {(p['question'], p['answer']) for p in fresh})
             payload = dict(service=service,source_project=source_project,chat_id=chat_id,date=day,pairs=fresh)
             store.append(encoded(payload),dict(kind='conversation_metadata',client=service,service=service,
                 session_id=chat_id,event_name='VisibleChatExcerpt',event_id=digest(encoded(pairs)),
@@ -401,7 +405,7 @@ def import_dialogue(vault, project_id, service, source_project, chat_id, title, 
     store, chat_id, url = _selected_chat(vault, project_id, service, source_project, chat_id, title)
     clean = _clean_messages(messages)
     with project_lock(store.vault, '_mcp_chat_' + project_id):
-        group, stored = _source_history(store, service, chat_id, url, title)
+        group, stored, groups = _source_history(store, service, chat_id, url, title)
         old = [m for _,m in stored]
         start = 0
         if old:
@@ -436,6 +440,11 @@ def import_dialogue(vault, project_id, service, source_project, chat_id, title, 
             raise ValueError('Attachment-only question has no captured original text; report the gap')
         if not new:
             return dict(saved=0, conversation_url=url)
+        if service == 'claude':
+            from obsidian_agent.desktop_relay import check_unbound_overlap
+            pairs = {(q['text'], a['text']) for q, a in pairwise(chain(old[-1:], new))
+                     if q['role'] == 'user' and a['role'] == 'assistant'}
+            check_unbound_overlap(groups, pairs)
         stored_ids = {key for m in old for key in (m['message_id'], m.get('observed_message_id'))}
         if stored_ids.intersection(m['message_id'] for m in new):
             raise ValueError('Conflicting existing message IDs; check selected branch')

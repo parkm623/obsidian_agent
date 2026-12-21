@@ -72,7 +72,7 @@ def project_records(vault, project_id, history_by_chat=None, *, claude_project_l
         raise ValueError('history_by_chat must be true to enable, or omitted to retain the current layout')
     store = RecordStore(vault, project_id)
     with recording_lock(store.vault):
-        rows = [store.read(r['record_id'])[0] for r in store.list()]
+        rows = store.verified_rows()
         classification = classify_messages(rows)
         historical_replacements = {r['source']['supersedes_record_id']: r['record_id'] for r in rows
                                    if r['source']['kind'] == 'history_import' and r['source'].get('supersedes_record_id')}

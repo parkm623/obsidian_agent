@@ -1,6 +1,7 @@
 """Project-scoped model-relayed conversations, not a service transcript reader."""
 import re
 
+from obsidian_agent import desktop_relay
 from obsidian_agent.record_context import build_context
 from obsidian_agent.record_io import atomic, digest, encoded, now, read_json
 from obsidian_agent.record_store import RecordStore
@@ -87,6 +88,7 @@ class McpChat:
                         bootstraps[service] = line
         return dict(project_id=self.store.project_id, project_name=registration['project_name'], selected_sources=sources,
                     project_bootstraps=bootstraps,
+                    per_turn_services=['claude'] if state == 'active' and 'claude' in bootstraps else [],
                     capture_mode=capture_mode, state=state, recording_ready=state == 'active',
                     relay_required=state == 'active' and capture_mode == 'mcp-chat' and not daily,
                     instructions=instructions, guide_revision=digest(instructions.encode('utf-8')),
@@ -111,8 +113,8 @@ class McpChat:
                 or not self.store.registry.get(self.store.project_id)['enabled']):
             raise ValueError('MCP chat is not configured or project recording is stopped')
 
-    def _previous(self, conversation, message_id):
-        for row in reversed(self.store.list()):
+    def _previous(self, conversation, message_id, rows=None):
+        for row in reversed(self.store.list() if rows is None else rows):
             source = row['source']
             if source['client'] == CLIENT and source['session_id'] == conversation:
                 if any(m['message_id'] == message_id for m in source['messages']):
@@ -120,12 +122,14 @@ class McpChat:
                     return row
         return None
 
-    def _append(self, conversation, turn, role, text, phase, metadata=None):
+    def _append(self, conversation, turn, role, text, phase, metadata=None, *, rows=None):
         mid = role + ':' + turn
         payload = dict(schema=1, conversation_key=conversation, turn_key=turn,
                        role=role, text=text, phase=phase)
         inherited = {}
-        for row in self.store.list():
+        if rows is None:
+            rows = self.store.list()
+        for row in rows:
             src = row['source']
             if src['client']==CLIENT and src['session_id']==conversation:
                 inherited.update({k:src[k] for k in ('conversation_title','conversation_url','service') if src.get(k)})
@@ -137,7 +141,22 @@ class McpChat:
         if inherited:
             payload['conversation'] = inherited
         revision = digest(encoded(payload))
-        old = self._previous(conversation, mid)
+        old = self._previous(conversation, mid, rows)
+        desktop = desktop_relay.is_desktop(conversation)
+        if old and desktop:
+            old_source = old['source']
+            # A title observation or delayed draft retry must never create a duplicate
+            # or revert a later visible answer relayed with the next input.
+            if old_source['messages'][0]['text'] == text:
+                return dict(record_id=old['record_id'], message_id=mid)
+            if role == 'user':
+                raise ValueError('Use a new turn key for a different question')
+            if phase == 'PreparedReply':
+                later_question = any(r['sequence'] > old['sequence'] and r['source']['client'] == CLIENT
+                                     and r['source']['session_id'] == conversation
+                                     and r['source']['event_name'] == 'UserMessage' for r in rows)
+                if old_source['event_name'] == 'PreviousReply' or later_question:
+                    return dict(record_id=old['record_id'], message_id=mid, retained_previous_reply=True)
         if old and old['source']['messages'][0].get('message_revision') == revision:
             return dict(record_id=old['record_id'], message_id=mid)
         if old:
@@ -148,8 +167,11 @@ class McpChat:
         if old:
             message['supersedes_record_id'] = old['record_id']
         coverage = COVERAGE + (['prepared_reply_not_observed_output'] if phase == 'PreparedReply' else [])
+        check = (lambda: desktop_relay.require_session(self.store, conversation)) if desktop else None
         row = self.store.append(raw, dict(kind='model_relay', client=CLIENT, session_id=conversation,
-            event_name=phase, event_id=mid + ':' + phase, messages=[message], coverage=coverage, **inherited))
+            event_name=phase, event_id=mid + ':' + phase, messages=[message], coverage=coverage, **inherited),
+            check_scope=check)
+        rows.append(row)
         return dict(record_id=row['record_id'], message_id=mid)
 
     def _views(self):
@@ -163,38 +185,58 @@ class McpChat:
              previous_turn_key=None, previous_assistant_text=None,
              conversation_title=None, conversation_url=None, service=None):
         from obsidian_agent.daily_chat import daily_enabled
-        if daily_enabled(self.store.vault):
+        desktop = desktop_relay.is_desktop(conversation_key)
+        if not desktop and daily_enabled(self.store.vault):
             self._ready()
             return dict(saved=False, skipped='daily_mode', instructions=self.daily_instructions())
         conversation, turn, user_text = _key(conversation_key), _key(turn_key), _text(user_text)
         metadata = conversation_metadata(conversation_title,conversation_url,service)
+        if desktop:
+            from obsidian_agent.claude_title_watch import CHAT_URL
+            if service != 'claude' or not user_text.strip():
+                raise ValueError('Claude Desktop requires service=claude and the visible question')
+            if conversation_url is not None and not CHAT_URL.fullmatch(conversation_url):
+                raise ValueError('Expected an observed Claude chat URL')
         if (previous_turn_key is None) != (previous_assistant_text is None):
             raise ValueError('Previous reply needs both its turn key and visible text')
         if previous_turn_key is not None:
             _key(previous_turn_key); _text(previous_assistant_text)
             if previous_turn_key == turn:
                 raise ValueError('Previous turn cannot be the current turn')
+            if desktop and not previous_assistant_text.strip():
+                raise ValueError('Expected a visible previous answer')
         with project_lock(self.store.vault, '_mcp_chat_' + self.store.project_id):
             self._ready()
+            if desktop:
+                desktop_relay.require_session(self.store, conversation)
+            rows = self.store.list()
             if conversation_url is not None:
-                known_urls = {r['source']['conversation_url'] for r in self.store.list()
+                known_urls = {r['source']['conversation_url'] for r in rows
                     if r['source']['client'] == CLIENT and r['source']['session_id'] == conversation
                     and r['source'].get('conversation_url')}
                 if known_urls - {conversation_url}:
                     raise ValueError('Conversation key already belongs to another URL')
             if service is not None:
-                previous_services = {r['source'].get('service', 'claude') for r in self.store.list()
+                previous_services = {r['source'].get('service', 'claude') for r in rows
                     if r['source']['client']==CLIENT and r['source']['session_id']==conversation}
                 if previous_services - {service}:
                     raise ValueError('Conversation key already belongs to another service; use a new conversation key')
             previous = None
             if previous_turn_key is not None:
-                if not self._previous(conversation, 'user:' + previous_turn_key):
+                if not self._previous(conversation, 'user:' + previous_turn_key, rows):
                     raise ValueError('Unknown previous turn; do not guess correlation keys')
+                if desktop:
+                    current = self._previous(conversation, 'user:' + turn, rows)
+                    if current and current['source']['messages'][0]['text'] != user_text:
+                        raise ValueError('Use a new turn key for a different question')
                 previous = self._append(conversation, previous_turn_key, 'assistant',
-                                        previous_assistant_text, 'PreviousReply')
-            receipt = self._append(conversation, turn, 'user', user_text, 'UserMessage',metadata)
+                                        previous_assistant_text, 'PreviousReply', rows=rows)
+            receipt = self._append(conversation, turn, 'user', user_text, 'UserMessage', metadata, rows=rows)
             notes = self._views()
+        if desktop:
+            # Context was already read with the scoped daily lookup. Never widen it here.
+            return dict(receipt, saved=True, notes_updated=notes, previous_reply=previous,
+                        coverage=COVERAGE, content_status='present', warnings=[], desktop_relay=True)
         try:
             context = build_context(self.store.vault, self.store.project_id, query=user_text,
                                     exclude_record_id=receipt['record_id'])
@@ -207,16 +249,24 @@ class McpChat:
 
     def reply(self, conversation_key, turn_key, assistant_text):
         from obsidian_agent.daily_chat import daily_enabled
-        if daily_enabled(self.store.vault):
+        desktop = desktop_relay.is_desktop(conversation_key)
+        if not desktop and daily_enabled(self.store.vault):
             self._ready()
             return dict(saved=False, skipped='daily_mode', instructions=self.daily_instructions())
         conversation, turn, text = _key(conversation_key), _key(turn_key), _text(assistant_text)
         with project_lock(self.store.vault, '_mcp_chat_' + self.store.project_id):
             self._ready()
-            if not self._previous(conversation, 'user:' + turn):
+            if desktop:
+                desktop_relay.require_session(self.store, conversation)
+                if not text.strip():
+                    raise ValueError('Expected the complete prepared answer')
+            rows = self.store.list()
+            if not self._previous(conversation, 'user:' + turn, rows):
                 raise ValueError('Save the current user input before its reply')
-            receipt = self._append(conversation, turn, 'assistant', text, 'PreparedReply')
+            receipt = self._append(conversation, turn, 'assistant', text, 'PreparedReply', rows=rows)
             notes = self._views()
+        if desktop:
+            receipt['desktop_relay'] = True
         return dict(receipt, saved=True, notes_updated=notes, coverage=COVERAGE +
                     ['prepared_reply_not_observed_output'],
                     content_status='present' if text.strip() else 'missing_or_unknown',

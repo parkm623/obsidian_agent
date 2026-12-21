@@ -1,6 +1,6 @@
 # MCP로 대화 저장·이전 맥락 불러오기
 
-일별 저장을 켠 프로젝트는 [일별 저장·조회 절차](daily-chat.md)를 따른다. 아래의 매 입력 MCP 전달 방식은 일별 저장을 켜지 않은 설치에 적용한다. Windows에서는 열린 대화의 제목을 Obsidian 노트에 자동으로 반영할 수 있다.
+일별 저장을 켠 프로젝트는 [일별 저장·조회 절차](daily-chat.md)를 따른다. [Claude Desktop](claude-project-instructions.md)은 일별 조회와 매 입력 전달을 함께 사용할 수 있다. Windows에서는 열린 대화의 제목을 Obsidian 노트에 자동으로 반영할 수 있다.
 
 ### Windows에서 Claude 제목 따라가기
 
@@ -27,7 +27,7 @@ Codex, Claude, ChatGPT, Gemini 등 모든 클라이언트에 연결 시 같은 M
 
 이 문구는 새 채팅 첫 질문에서만 `resolve_recording_project`에 `service`, `source_project`, `new_chat=true`, `query`를 전달한다. 실제 채팅 ID를 알면 `conversation_key`로 함께 보낸다. 생략하면 서버가 `ctx-`로 시작하는 임의의 조회용 키를 발급한다. 다음 한국 날짜의 첫 질문이나 명시적 재조회에는 반환받은 키와 동일한 출처를 사용하고 `new_chat`은 생략한다. 식별만 하려면 키와 `new_chat`을 모두 생략한다. 같은 채팅에서 매번 새 키를 요청하면 서버는 첫 질문을 구별할 수 없다.
 
-조회는 기존 일별 조회 표시만 남긴다. 임시 키를 실제 서비스의 원문 수집 ID로 쓰지 않는다. 앱이 도구를 호출하지 않으면 서버가 자동으로 대화를 전달할 수 없다. 매 입력 모드에서는 기존 등록 응답의 `chat_setup.instructions` 또는 `configure_project_chat`의 `instructions`를 계속 사용한다.
+조회 시 일별 읽음 표시를 남긴다. Claude Desktop의 매 문답 전달을 사용할 때는 프로젝트 연결을 재확인할 수 있도록 로컬 `.obsidian_agent/daily-chat/<프로젝트 ID>/desktop-relay/`에도 연결 정보의 해시만 기록한다. 새 PC에서는 같은 출처와 원래 조회 키로 재조회하면 동일한 저장용 키가 발급된다. 두 키 모두 실제 서비스의 원문 수집 ID로 쓰지 않는다. 앱이 도구를 호출하지 않으면 서버가 자동으로 대화를 전달할 수 없다. 일별 조회를 사용하지 않는 설치에서는 기존 등록 응답의 `chat_setup.instructions` 또는 `configure_project_chat`의 `instructions`를 계속 사용한다.
 
 과거 채팅의 서비스 원문을 가져오려면 별도로 export를 사용할 수 있지만, **현재·이후 대화 저장을 시작하는 데 export는 필요 없다.** 신규 등록은 과거 채팅을 수집하지 않는다. 모델이 읽고 요약한 과거 대화를 검증된 서비스 원문으로 저장하지 않는다.
 
@@ -59,9 +59,9 @@ Claude 자체 도구 승인창이 처음 나타날 수 있다. 반복 승인 없
 
 ## 이후 대화의 저장 동작
 
-- 매 입력 직후 `sync_project_chat`: 사용자가 보낸 내용을 전달하고 대화 목록과 수집된 원문 발췌를 돌려받는다.
-- 답변을 출력하기 전 `save_project_reply`: 출력할 답변을 전달한다.
-- 다음 입력의 `sync_project_chat`: 직전 답변이 실제 대화에서 보이면 함께 보내 이전 저장본을 보완한다. 원래 저장본도 보존한다.
+- 매 입력 직후 `sync_project_chat`으로 사용자가 보낸 내용을 전달한다. 일별 조회를 사용하면 여기서 다시 검색하지 않는다.
+- 답변을 출력하기 전 `save_project_reply`로 출력할 답변을 전달한다.
+- 다음 입력의 `sync_project_chat`에서 직전 답변이 실제 대화에 보이면 함께 보내 이전 저장본을 보완한다. 원래 저장본도 보존한다.
 - 새 대화는 새 conversation_key를 사용하되 같은 project_id로 이전 맥락을 공유한다. 같은 입력의 재시도는 같은 turn_key를 사용해 중복을 방지한다. 키는 AI가 붙인 연결용 식별자이며 서비스 원본 ID가 아니다.
 - 정상 저장은 매번 알리지 않는다. 도구 부재·실패만 짧게 알린다. 저장을 중지하면 기존 기록은 보존하고 이후 기록을 막는다.
 

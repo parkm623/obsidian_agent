@@ -157,6 +157,32 @@ def sync_status(vault):
     return read_json(path) if path.exists() else dict(status='not_run')
 
 
+def sync_desktop_delivery(settings, pid, receipt):
+    """Exchange on a saved turn and verify this delivery against the committed Drive state."""
+    options = settings.config.get('drive_sync')
+    if not isinstance(options, dict) or options.get('enabled') is not True:
+        return dict(status='disabled')
+    try:
+        vault = settings.vault_path
+        scope = _scope(options.get('project_ids'))
+        if not _included(ProjectRegistry(vault).get(pid), scope, load_policy(vault)):
+            return dict(status='not_enrolled')
+        status = run_sync(settings, 'desktop')['status']
+        if status not in ('synced', 'view_conflict', 'empty'):
+            return dict(status=status)
+        known = _load(vault, options['folder_id'], scope)['known']
+        store = RecordStore(vault, pid)
+        for saved in (receipt, receipt.get('previous_reply')):
+            if saved:
+                row, _ = store.read(saved['record_id'])
+                item = dict(receipt=row)
+                if known.get(record_key(item)) != fingerprint(item):
+                    return dict(status='pending')
+        return dict(status='synced')
+    except (ValueError, TypeError, KeyError, OSError, AttributeError):
+        return dict(status='pending')
+
+
 def _reason(exc):
     # Never send remote responses, paths, credentials or transcript content to an MCP client.
     if isinstance(exc, OSError):
@@ -204,7 +230,8 @@ def run_sync(settings, reason='manual'):
     except (ValueError, OSError, TypeError):
         return dict(status='blocked', reason='configuration')
     try:
-        if reason != 'chat':
+        # Desktop turns are already durable. Leave unrelated code-hook queues to their own events.
+        if reason not in ('chat', 'desktop'):
             _save_pending(vault, scope)
         connection = {'token_file': options['token_file']} if 'token_file' in options else {}
         if reason == 'chat':
