@@ -23,7 +23,7 @@
 
 저장소 루트에서 Python 3.11 이상으로 실행한다. 예시의 경로는 본인 PC의 실제 경로로 바꾼다.
 
-1. [Google에서 Drive API를 활성화하고 데스크톱 OAuth 클라이언트 JSON을 준비한다.](https://developers.google.com/workspace/drive/api/quickstart/python) 모든 PC에서 같은 클라이언트와 계정을 사용한다.
+1. 모든 PC에서 같은 Google 계정과 같은 데스크톱 OAuth 클라이언트를 사용한다. 이미 동기화를 시작한 PC가 있다면 그 클라이언트 JSON과 폴더 ID를 사용한다. 처음부터 설정한다면 아래의 개인 모드 안내를 따른다.
 2. 보관소와 저장소 및 동기화 폴더 밖에 본인만 접근할 수 있는 개인 폴더를 준비한다. 각 PC에서 새 인증 파일을 만든다. 다른 PC의 토큰을 복사하지 않는다.
 3. 아래 명령으로 동기화 권한을 승인한다. [Google Drive의 `drive.file` 권한](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)을 사용한다. 최초 복원용 읽기 전용 인증이나 채팅 앱의 Drive 연결과 별도로 관리한다.
 
@@ -35,7 +35,13 @@ $env:OBSIDIAN_AGENT_SYNC_TOKEN_FILE = 'C:\Users\me\Private\sync-token.json'
 python -m obsidian_agent.sync_drive authorize
 ```
 
-`OBSIDIAN_AGENT_CONFIG`와 `OBSIDIAN_AGENT_SYNC_TOKEN_FILE`은 각 PC에서 Codex와 Claude Desktop의 MCP 및 Code 훅 실행 환경에도 지정한다. PowerShell의 `$env:` 설정은 해당 세션과 그 자식 프로세스에만 전달된다. 인증 파일이 있는 경우 일반 실행에는 클라이언트 JSON 경로가 필요 없다. 별도로 관리하는 단기 액세스 토큰을 쓸 때는 `OBSIDIAN_AGENT_SYNC_ACCESS_TOKEN`이 우선한다. 직접 제공한 토큰은 자동 갱신하지 않는다.
+각 PC에서 Codex와 Claude Desktop의 MCP 및 Code 훅이 같은 로컬 설정 파일을 읽도록 한다. PowerShell의 `$env:` 설정은 해당 세션과 그 자식 프로세스에만 전달된다. 인증 후에는 `OBSIDIAN_AGENT_SYNC_TOKEN_FILE` 또는 아래의 `token_file`을 지정한다. 일반 실행에는 클라이언트 JSON 경로가 필요 없다. 별도로 제공한 단기 액세스 토큰은 자동 갱신하지 않는다.
+
+### 개인 계정의 최초 클라이언트 발급
+
+한 사람의 여러 PC를 연결할 때는 [Google 개인 모드 설정](https://console.cloud.google.com/auth/overview/personal)에서 새 프로젝트와 데스크톱 앱을 선택한다. 클라이언트 이름에 Obsidian Agent를 넣고 AI 에이전트 용도를 지정한 뒤 JSON을 안전하게 보관한다. [같은 프로젝트에서 Google Drive API를 사용 설정한다.](https://developers.google.com/workspace/drive/api/quickstart/python)
+
+[개인 모드](https://support.google.com/cloud/answer/15549945?hl=ko)는 프로젝트를 만든 계정만 인증할 수 있다. 외부 앱 테스트 모드의 7일 만료가 적용되지 않는다. 기존 외부 앱은 개인 모드로 변경할 수 없다.
 
 ### 첫 번째 PC에서 전용 폴더 만들기
 
@@ -58,6 +64,9 @@ vault_path = "D:/Notes/ai-vault"
 enabled = true
 folder_id = "REPLACE_WITH_SYNC_FOLDER_ID"
 
+# 앱이나 저장 훅이 환경 변수를 상속하지 못할 때 이 PC의 인증 파일 경로를 지정한다.
+# token_file = "C:/Users/me/Private/sync-token.json"
+
 # 일부 프로젝트만 동기화할 때 모든 PC에 동일한 UUID 목록을 지정한다.
 # project_ids = ["00000000-0000-0000-0000-000000000000"]
 
@@ -79,6 +88,8 @@ python -m obsidian_agent.drive_sync status
 ```
 
 설치된 명령 `obsidian-agent-sync run`과 `obsidian-agent-sync status`도 같은 기능이다. 이후에는 매번 명령을 입력할 필요가 없다. MCP의 `get_drive_sync_status`는 네트워크 요청 없이 마지막 결과를 읽는다. `sync_drive_now`는 사용자가 즉시 동기화하라고 요청했을 때 한 번 실행한다.
+
+장기 실행 중인 앱이나 저장 훅에는 새 환경 변수가 바로 전달되지 않을 수 있다. 이때 각 PC의 로컬 설정에 위 예시처럼 인증 파일의 절대 경로만 지정한다. 인증 파일 내용은 설정에 넣지 않는다. 실행 시 액세스 토큰 환경 변수, 인증 파일 환경 변수, 로컬 설정의 `token_file` 순으로 사용한다. 파일 경로는 동기화하지 않는다.
 
 ## 보존 범위와 충돌
 

@@ -206,8 +206,10 @@ def run_sync(settings, reason='manual'):
     try:
         if reason != 'chat':
             _save_pending(vault, scope)
-        drive = (sync_drive.connect(folder, timeout=2) if reason == 'chat'
-                 else sync_drive.connect(folder))
+        connection = {'token_file': options['token_file']} if 'token_file' in options else {}
+        if reason == 'chat':
+            connection['timeout'] = 2
+        drive = sync_drive.connect(folder, **connection)
         result = sync_once(vault, drive, project_ids=options.get('project_ids'),
                            project_roots=options.get('project_roots'))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, OverflowError,

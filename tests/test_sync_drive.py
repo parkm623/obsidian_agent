@@ -79,6 +79,24 @@ class SyncDriveTests(unittest.TestCase):
         self.assertEqual(parse_qs(body)['refresh_token'], ['private'])
         self.assertEqual(self.requests[1][3]['Authorization'], 'Bearer renewed')
 
+    def test_local_token_file_without_parent_environment(self):
+        self.env.clear()
+        token_file = self.temp / 'sync.json'
+        token_file.write_text(json.dumps(dict(client_id='id', client_secret='secret', refresh_token='local',
+                                             token_uri='https://oauth2.googleapis.com/token', scopes=[_SCOPE])))
+        for invalid in ('relative-token.json', '', 42):
+            with self.assertRaises(ValueError):
+                self.api.connect('sync1', token_file=invalid)
+        self.assertFalse(self.requests)
+        self.responses.extend([Response(dict(access_token='renewed', scope=_SCOPE)), Response(_FOLDER)])
+        self.api.connect('sync1', token_file=str(token_file))
+        self.assertEqual(parse_qs(self.requests[0][-1])['refresh_token'], ['local'])
+        self.assertNotIn('OBSIDIAN_AGENT_SYNC_TOKEN_FILE', os.environ)
+        self.env['OBSIDIAN_AGENT_SYNC_TOKEN_FILE'] = str(token_file)
+        self.responses.extend([Response(dict(access_token='env-token', scope=_SCOPE)), Response(_FOLDER)])
+        self.api.connect('sync1', token_file=str(self.temp / 'absent.json'))
+        self.assertEqual(self.requests[-1][3]['Authorization'], 'Bearer env-token')
+
     def test_refuse_wrong_scope_or_untrusted_token_endpoint_before_network(self):
         self.env.clear()
         token_file = self.temp / 'sync.json'

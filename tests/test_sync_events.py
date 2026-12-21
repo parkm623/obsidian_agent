@@ -25,6 +25,17 @@ class EventTests(SyncCase):
         self.enterContext(patch.dict(sys.modules))
         self.connect = self.enterContext(patch('obsidian_agent.sync_drive.connect', return_value=self.cloud))
 
+    def test_local_token_path_used_by_both_chat_and_startup(self):
+        path = str(self.root / 'private' / 'sync.json')
+        with self.config.open('a') as f:
+            f.write('token_file = ' + json.dumps(path) + '\n')
+        server = load_server(self.a, self.config)
+        for trigger in ('startup', 'chat'):
+            self.assertEqual(run_sync(server.SETTINGS, trigger)['status'], 'synced')
+            self.assertEqual(self.connect.call_args.kwargs.get('token_file'), path)
+            self.assertEqual(self.connect.call_args.kwargs.get('timeout', 8), 2 if trigger == 'chat' else 8)
+        self.assertFalse(any(path.encode() in content for content in self.cloud.data.values()))
+
     def test_disabled_has_no_network_or_local_sync_files(self):
         server = load_server(self.a)
         with patch.object(server.mcp, 'run'), patch.object(sys, 'argv', ['server.py']):

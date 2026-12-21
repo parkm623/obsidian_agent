@@ -71,10 +71,19 @@ def _request(path, headers, body=None, *, timeout, host='www.googleapis.com', si
         raise ValueError('Drive sync request failed or was interrupted') from None
 
 
-def _access_token(timeout):
+def _access_token(timeout, token_file=None):
     if 'OBSIDIAN_AGENT_SYNC_ACCESS_TOKEN' in os.environ:
         return _bearer(os.environ['OBSIDIAN_AGENT_SYNC_ACCESS_TOKEN'])
-    data = _credential_data(_credential_path('OBSIDIAN_AGENT_SYNC_TOKEN_FILE'))
+    if 'OBSIDIAN_AGENT_SYNC_TOKEN_FILE' in os.environ or token_file is None:
+        path = _credential_path('OBSIDIAN_AGENT_SYNC_TOKEN_FILE')
+    else:
+        # Hooks can be launched by an app that predates the environment update.
+        # Never change process-wide credentials while other MCP calls are running.
+        path = Path(token_file) if isinstance(token_file, str) else Path()
+        if not path.is_absolute() or path.drive.startswith('\\'):
+            raise ValueError('Expected an absolute local sync token path')
+        path = checked(path.anchor, path)
+    data = _credential_data(path)
     keys = ('client_id', 'client_secret', 'refresh_token')
     if (data.get('scopes') != [_SCOPE] or data.get('token_uri') != _TOKEN_URI
             or any(not isinstance(data.get(key), str) or not data[key] for key in keys)):
@@ -110,10 +119,10 @@ def create_folder() -> str:
 
 
 class _SyncDrive:
-    def __init__(self, folder_id, timeout):
+    def __init__(self, folder_id, timeout, token_file=None):
         self.folder_id = _identifier(folder_id)
         self._timeout = timeout
-        self._headers = {'Authorization': 'Bearer ' + _access_token(timeout)}
+        self._headers = {'Authorization': 'Bearer ' + _access_token(timeout, token_file)}
         folder = _file_request('/drive/v3/files/' + self.folder_id, _FOLDER_FIELDS, self._headers, timeout=timeout)
         if _folder_id(folder) != self.folder_id:
             raise ValueError('Sync folder identity mismatch')
@@ -190,11 +199,11 @@ class _SyncDrive:
         return item
 
 
-def connect(folder_id: str, *, timeout: float = 8) -> _SyncDrive:
+def connect(folder_id: str, *, timeout: float = 8, token_file: str | None = None) -> _SyncDrive:
     """Noninteractive. Each invocation checks the app-private folder before writing."""
     if type(timeout) not in (int, float) or not 0 < timeout <= 8:
         raise ValueError('Set a positive sync request timeout up to 8 seconds')
-    return _SyncDrive(folder_id, timeout)
+    return _SyncDrive(folder_id, timeout, token_file)
 
 
 def main(argv=None):
