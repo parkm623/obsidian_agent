@@ -9,6 +9,7 @@ from obsidian_agent.project_home import home_name, initial_project_text, project
 from obsidian_agent.message_origin import classify_messages, LABELS
 from obsidian_agent.history_scope import scope_review_required
 from obsidian_agent.record_chat_view import chat_path, render_chat
+from obsidian_agent.view_recovery import PendingViews, generated_block, replay_interrupted_chat
 
 
 def message_key(record_id, message_id):
@@ -77,6 +78,7 @@ def project_records(vault, project_id, history_by_chat=None, *, claude_project_l
         historical_replacements = {r['source']['supersedes_record_id']: r['record_id'] for r in rows
                                    if r['source']['kind'] == 'history_import' and r['source'].get('supersedes_record_id')}
         manifest = _manifest(store)
+        pending_views = PendingViews(store, manifest)
         if claude_project_list is not None:
             reg = store.registry.get(project_id)
             if not reg['enabled'] or 'claude' not in reg['clients']:
@@ -94,6 +96,8 @@ def project_records(vault, project_id, history_by_chat=None, *, claude_project_l
         from obsidian_agent.conversation_titles import follow_titles
         title_warnings = follow_titles(store, manifest, catalog, messages)
         chats = dict(files)
+        chat_by_path = {c['note_path']: c for c in catalog}
+        path_ids = {path: cid for cid, path in manifest.get('conversation_paths', {}).items()}
         manifest['layout'] = 'conversation-v1'
         # Old note/heading addresses remain as redirects, including references in
         # work history and other projects. Never rewrite captured literal links.
@@ -158,11 +162,7 @@ def project_records(vault, project_id, history_by_chat=None, *, claude_project_l
                     body += f'\n## {heading}\n\n[[{target}#{destination["heading"]}|채팅 본문으로 이동]]\n'
             identity = digest(relative.encode())
             prefix = f'<!-- record-view:{identity} -->\n'
-            if relative in chats:
-                front, rest = body.split('\n---\n', 1)
-                generated = front + '\n---\n' + prefix + rest + '\n<!-- end-record-view -->\n'
-            else:
-                generated = prefix + body + '\n<!-- end-record-view -->\n'
+            generated = generated_block(relative, body, conversation=relative in chats)
             path = checked(store.vault, store.vault / relative)
             previous = manifest['files'].get(relative)
             if previous and previous['actual_path'] != relative:
@@ -170,7 +170,8 @@ def project_records(vault, project_id, history_by_chat=None, *, claude_project_l
                 if path.exists() and mapped.exists() and not path.samefile(mapped) and prefix.encode().strip() in path.read_bytes():
                     result['conflicts'].append(relative)
                     continue
-                if mapped.exists():
+                if mapped.exists() or (not path.exists() and relative in pending_views.pending):
+                    # A displaced note still owns its user-selected filename.
                     path = mapped
             # Locate renamed generated notes by a stable first-line marker.
             if not path.exists() and previous:
@@ -182,33 +183,49 @@ def project_records(vault, project_id, history_by_chat=None, *, claude_project_l
                     continue
                 if candidates:
                     path = candidates[0]
-            old_bytes = path.read_bytes() if path.exists() else None
+            actual = path.relative_to(store.vault).as_posix()
+            expected = path.read_bytes() if path.exists() else None
+            try:
+                old_bytes = expected if expected is not None else pending_views.displaced(relative, actual)
+            except ValueError:
+                result['conflicts'].append(relative)
+                continue
             # The generated baseline may itself contain literal CRLF from a
             # captured message. Normalizing only the existing file invents a
             # manual-edit conflict on the next rebuild and changes user notes.
             old = old_bytes.decode('utf-8') if old_bytes is not None else None
             suffix = '\n## 내 메모\n\n'
             preamble = initial_project_text() if relative == hub and unified_home else ''
+            baseline = previous['generated'] if previous else generated
             if old is not None:
-                baseline = previous['generated'] if previous else generated
-                matched = matching_generated(old, baseline, at_start=not (relative == hub and unified_home and previous))
-                if relative == hub and unified_home and previous and matched is not None:
+                embedded = relative == hub and unified_home
+                matched = matching_generated(old, baseline, at_start=not (embedded and previous))
+                if matched is None:
+                    matched = pending_views.match(relative, actual, previous, old, embedded=embedded)
+                if matched is None and previous:
+                    matched = matching_generated(old, generated, at_start=not embedded)
+                if matched is None and previous and relative in chats and relative not in bridges:
+                    matched = replay_interrupted_chat(store, rows, manifest, chat_by_path.get(relative),
+                                                      previous, old, hub_target)
+                if matched is not None:
+                    baseline = matched
+                if embedded and matched is not None and old.count(matched) == 1:
                     preamble, suffix = old.split(matched)
-                elif relative == hub and unified_home and not previous and '<!-- record-view:' not in old and '<!-- end-record-view -->' not in old:
+                elif embedded and not previous and '<!-- record-view:' not in old and '<!-- end-record-view -->' not in old:
                     preamble = old.rstrip() + '\n\n'
-                elif matched is None or not old.startswith(matched):
+                elif embedded or matched is None or not old.startswith(matched):
                     result['conflicts'].append(relative)
                     continue
                 else:
                     suffix = old[len(matched):]
             content = preamble + generated + suffix
-            actual = path.relative_to(store.vault).as_posix()
-            if old == content:
+            if expected is not None and old == content:
                 result['unchanged'].append(actual)
             else:
+                pending_views.prepare(relative, actual, previous, generated, path_ids.get(relative), old_bytes)
                 try:
-                    backup = guarded_atomic(path, content.encode('utf-8'), old_bytes, store._path('manual-backups'))
-                    pending_backups.append((path, backup, old_bytes, previous['generated'] if previous else generated))
+                    backup = guarded_atomic(path, content.encode('utf-8'), expected, store._path('manual-backups'))
+                    pending_backups.append((path, backup, expected, baseline))
                 except ValueError:
                     result['conflicts'].append(relative)
                     continue
@@ -223,6 +240,7 @@ def project_records(vault, project_id, history_by_chat=None, *, claude_project_l
                                      for c in catalog if c['note_path'] in accepted]
         manifest['revision'] = result['revision']
         atomic(store._path('views.json'), encoded(manifest))
+        pending_views.finish(accepted, result['warnings'])
         for pending in pending_backups:
             try:
                 compact_generated_backup(*pending)

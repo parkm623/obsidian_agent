@@ -106,13 +106,17 @@ class RecordStore:
                 raise ValueError('Migration requires legacy provenance')
             if not migration and not self.registry.get(self.project_id)['enabled']:
                 raise ValueError('Project recording is stopped')
-            rows = self.list()
             raw_hash = digest(raw)
             key = delivery_id(source, raw_hash) or uuid.uuid4().hex
-            existing = next((r for r in rows if r['record_id'] == key), None)
-            if existing:
-                self.read(key)
+            # Retrying an interrupted queue may revisit many committed events.
+            # Verify each receipt and its exact bytes without scanning the full
+            # project again until an actually new sequence is needed.
+            if self._path('receipts/' + key + '.json').exists():
+                existing, stored = self.read(key)
+                if stored != raw:
+                    raise ValueError('Conflicting bytes for an existing delivery')
                 return existing
+            rows = self.list()
             path = self._path('raw/' + raw_hash + '.json')
             if path.exists():
                 if path.read_bytes() != raw:
