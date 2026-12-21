@@ -1,11 +1,14 @@
 """Obsidian project recording, native links and shared work through MCP/CLI."""
 import json
 import sys
+from functools import wraps
 from pathlib import Path
 from typing import Annotated, Literal
 from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field
 from obsidian_agent.config import load_settings
+from obsidian_agent import sync_events
+from obsidian_agent.drive_sync import run_sync, sync_status
 from obsidian_agent.record_api import RecordingService
 from obsidian_agent.record_store import RecordStore
 from obsidian_agent.record_import import import_export, inspect_claude_export, import_selected_claude_export
@@ -36,7 +39,43 @@ work = WorkStore(VAULT_PATH)
 mcp = FastMCP('Obsidian Records', instructions=MCP_INSTRUCTIONS)
 
 
+def _after_save(fn):
+    @wraps(fn)
+    def save(*args, **kwargs):
+        result = fn(*args, **kwargs)
+        if sync_events.enabled(SETTINGS):
+            run_sync(SETTINGS, 'save')
+        return result
+    return save
+
+
+def _numbered_read(fn):
+    @wraps(fn)
+    def read(*args, **kwargs):
+        if not sync_events.enabled(SETTINGS):
+            return fn(*args, **kwargs)
+        before = sync_events.number_stamp(VAULT_PATH)
+        result = fn(*args, **kwargs)
+        if before != sync_events.number_stamp(VAULT_PATH):
+            run_sync(SETTINGS, 'numbers')
+        return result
+    return read
+
+
 @mcp.tool()
+def get_drive_sync_status() -> dict:
+    """Read the last local sync result. No network access, transfer or backup job."""
+    return sync_status(VAULT_PATH) if sync_events.enabled(SETTINGS) else {'status': 'disabled'}
+
+
+@mcp.tool()
+def sync_drive_now() -> dict:
+    """Run one exchange in the configured private sync folder when explicitly requested."""
+    return run_sync(SETTINGS)
+
+
+@mcp.tool()
+@_after_save
 def register_recording_project(project_root: str, project_name: str, clients: list[str], install_hooks: bool = False) -> dict:
     """Register the requested project, including the vault's authorized Drive backup default if configured.
 
@@ -59,6 +98,7 @@ def register_recording_project(project_root: str, project_name: str, clients: li
 
 
 @mcp.tool()
+@_after_save
 def register_chat_project(project_name: str, service: str = 'claude') -> dict:
     """Register a NEW user-selected folderless project for the named service.
 
@@ -75,6 +115,7 @@ def register_chat_project(project_name: str, service: str = 'claude') -> dict:
 
 
 @mcp.tool()
+@_after_save
 def import_chat_history(project_id: str, conversation_url: str, title: str, chunk_key: str,
                         text: str, content_kind: str, completeness: str,
                         retrieval_method: str = 'claude_chat_search',
@@ -106,6 +147,7 @@ def list_imported_chat_history(project_id: str) -> list[dict]:
 
 
 @mcp.tool()
+@_after_save
 def configure_project_chat(project_id: str) -> dict:
     """Configure an already selected project's relay; return a short bootstrap and the current full guide.
 
@@ -128,6 +170,7 @@ def get_project_recording_guide(project_id: str, capture_mode: str = 'mcp-chat')
 
 
 @mcp.tool()
+@_after_save
 def sync_project_chat(project_id: str, conversation_key: str, turn_key: str, user_text: str,
                       previous_turn_key: str | None = None, previous_assistant_text: str | None = None,
                       conversation_title: str | None = None, conversation_url: str | None = None,
@@ -143,6 +186,7 @@ def sync_project_chat(project_id: str, conversation_key: str, turn_key: str, use
 
 
 @mcp.tool()
+@_after_save
 def save_project_reply(project_id: str, conversation_key: str, turn_key: str, assistant_text: str) -> dict:
     """Save prepared final reply before displaying it, using the same chat/turn keys as sync_project_chat.
 
@@ -168,6 +212,7 @@ def read_daily_chat_context(project_id: str, conversation_key: str, service: str
     """Pass the first prompt as query once per Korean date. Read this project and only direct external
     selections from its default group. An explicit conversation_id reads just its linked note."""
     from obsidian_agent.daily_chat import read_note_context
+    sync_events.before_chat(SETTINGS, service, conversation_key)
     state_workspace = SETTINGS.config.get('chat_context_workspaces', {}).get(project_id, {}).get(service)
     return read_note_context(VAULT_PATH, project_id, conversation_key, service,
                              url=conversation_url, conversation_id=conversation_id, force=force,
@@ -175,6 +220,7 @@ def read_daily_chat_context(project_id: str, conversation_key: str, service: str
 
 
 @mcp.tool()
+@_after_save
 def select_daily_chat_source(project_id: str, service: str, source_project: str) -> dict:
     """Only on the user's explicit selection, connect this AI's exact project/workspace ID to an
     existing active daily Obsidian project. Repeating the same binding is safe. This registers
@@ -184,6 +230,7 @@ def select_daily_chat_source(project_id: str, service: str, source_project: str)
 
 
 @mcp.tool()
+@_after_save
 def import_daily_chat_messages(project_id: str, service: str, source_project: str, chat_id: str,
                                title: str, messages: list[dict], starts_at_first: bool = False) -> dict:
     """Nightly/manual only. Pass an observed, contiguous window of complete user/final-answer text, in order,
@@ -197,6 +244,7 @@ def import_daily_chat_messages(project_id: str, service: str, source_project: st
 
 
 @mcp.tool()
+@_after_save
 def catch_up_daily_chat(project_id: str, service: str, source_project: str, chat_id: str,
                         title: str, pages: list[dict], starts_at_first: bool = False,
                         hidden_tab: dict | None = None, visible_excerpt: dict | None = None) -> dict:
@@ -220,6 +268,7 @@ def catch_up_daily_chat(project_id: str, service: str, source_project: str, chat
 
 
 @mcp.tool()
+@_after_save
 def flush_daily_chat_notes(project_id: str) -> dict:
     """Apply this registered project's queued original messages to its Obsidian notes."""
     from obsidian_agent.daily_chat import flush
@@ -237,6 +286,7 @@ def link_project_conversation(project_id: str, continuation_id: str, original_id
 
 
 @mcp.tool()
+@_numbered_read
 def list_project_conversations(project_id: str, view: Literal['full', 'compact'] = 'full') -> list[dict]:
     """List conversations, grouping linked chats. Use compact to browse or full for note paths and record IDs."""
     from obsidian_agent.conversation_access import list_conversations
@@ -244,6 +294,7 @@ def list_project_conversations(project_id: str, view: Literal['full', 'compact']
 
 
 @mcp.tool()
+@_numbered_read
 def list_source_conversations(project_id: str) -> list[dict]:
     """List original chats separately, allocating persistent local numbers as needed.
     Show project_number-chat_number. Use the matching full source_conversation_id for group membership.
@@ -281,6 +332,7 @@ def _group_tool(fn):
 
 
 @_group_tool
+@_after_save
 def select_recording_source(project_id: str, service: str, source_project: str) -> dict:
     """Only after explicit user selection, bind one exact native workspace ID to an active project.
 
@@ -308,6 +360,7 @@ async def resolve_recording_project(service: str, cwd: str | None = None, source
     Reuse the returned key for later reads in this chat. A generated ctx- key is never a service ID.
     If resolved=false, stop. Do not fall back to project lists or unscoped reads.
     """
+    sync_events.before_chat(SETTINGS, service, conversation_key, new_chat=new_chat)
     return await identify(SETTINGS, service, ctx=ctx, cwd=cwd, source_project=source_project,
                           project_id=project_id, conversation_key=conversation_key, query=query,
                           force=force, capture_mode=capture_mode, new_chat=new_chat)
@@ -357,6 +410,7 @@ def refresh_capture_note(project_id: str) -> dict:
 
 
 @_group_tool
+@_after_save
 def create_project_group(name: str, members: list[dict] | None = None) -> dict:
     """Create a user-requested group of registered projects. Each member needs project_id and mode.
     Use "all" for the entire project or "selected" with source_conversation_ids from list_source_conversations.
@@ -378,6 +432,7 @@ def get_project_group(group_id: str) -> dict:
 
 
 @_group_tool
+@_after_save
 def update_project_group(group_id: str, expected_revision: str, name: str | None = None,
                          members: list[dict] | None = None) -> dict:
     """Rename a group or replace its entire membership on explicit request. Omit members to preserve them.
@@ -387,12 +442,14 @@ def update_project_group(group_id: str, expected_revision: str, name: str | None
 
 
 @_group_tool
+@_after_save
 def delete_project_group(group_id: str, expected_revision: str) -> dict:
     """Delete the specified group on explicit request. Source records and backups are preserved."""
     return _project_groups().delete(group_id, expected_revision)
 
 
 @_group_tool
+@_after_save
 def add_group_member(group_id: str, project_id: str, mode: Literal['all', 'selected'], expected_revision: str,
                      source_conversation_ids: list[str] | None = None) -> dict:
     """Add the user's chosen project or chats. Use mode="all" only for a whole project.
@@ -402,6 +459,7 @@ def add_group_member(group_id: str, project_id: str, mode: Literal['all', 'selec
 
 
 @_group_tool
+@_after_save
 def remove_group_member(group_id: str, project_id: str, expected_revision: str,
                         source_conversation_ids: list[str] | None = None) -> dict:
     """Remove selected chat references. Omit source_conversation_ids to remove the entire project from this group."""
@@ -409,6 +467,7 @@ def remove_group_member(group_id: str, project_id: str, expected_revision: str,
 
 
 @_group_tool
+@_after_save
 def set_default_search_group(project_id: str, group_id: str | None) -> dict:
     """Set the project's default group only as directed by the user. Pass group_id=null to clear it."""
     return _project_groups().set_default(project_id, group_id)
@@ -458,6 +517,7 @@ def read_group_message_context(group_id: str, project_id: str, source_conversati
 
 
 @_group_tool
+@_numbered_read
 def refresh_group_note(picker_project_ids: list[str] | None = None) -> dict:
     """Write 프로젝트 그룹/그룹 관리.md on request. For the optional checklist pass only requested
     active project IDs. This shows all their stored original chat titles. Pass [] to hide the list.
@@ -477,6 +537,7 @@ def preview_group_note_changes() -> dict:
 
 
 @_group_tool
+@_after_save
 def apply_group_note_changes(preview_token: str) -> dict:
     """Apply only user-approved edits from preview_group_note_changes with can_apply=true and its preview_token."""
     from obsidian_agent.group_notes import apply_group_note_changes as apply_changes
@@ -503,6 +564,7 @@ def preview_group_restore(source: str) -> dict:
 
 
 @_group_tool
+@_after_save
 def restore_group_settings(source: str, preview_token: str) -> dict:
     """Apply only an approved preview with can_restore=true, the same source and its preview_token.
     Replace groups if included and merge compatible numbers. Never register projects or change recording or Drive policy.
@@ -519,6 +581,7 @@ def export_project_conversations(project_id: str, destination: str) -> dict:
 
 
 @mcp.tool()
+@_after_save
 def set_project_recording(project_id: str, enabled: bool, expected_revision: str) -> dict:
     """Stop or resume this project. Stopping preserves all existing records."""
     return service.registry.set_enabled(project_id, enabled, expected_revision)
@@ -530,6 +593,7 @@ def get_recording_status(project_id: str) -> dict:
 
 
 @mcp.tool()
+@_numbered_read
 def list_recording_projects() -> list[dict]:
     """Show registered projects with stable project_number, allocating local numbers as needed."""
     from obsidian_agent.display_numbers import numbered_projects
@@ -555,6 +619,7 @@ def list_records(project_id: str, after_sequence: int = 0) -> list[dict]:
 
 
 @mcp.tool()
+@_after_save
 def import_project_records(project_id: str, source_path: str, service_name: str) -> dict:
     """Import a project-scoped ChatGPT JSON. Claude requires preview and explicit conversation IDs."""
     if service_name == 'claude':
@@ -574,6 +639,7 @@ def preview_claude_export(source_path: str) -> dict:
 
 
 @mcp.tool()
+@_after_save
 def import_selected_claude_records(project_id: str, source_path: str,
                                   conversation_ids: list[str], expected_sha256: str) -> dict:
     """Import only user-selected conversation IDs into an enabled project. Use preview's source hash.
@@ -626,6 +692,7 @@ def preview_record_migration(project_name: str, project_root: str) -> dict:
 
 
 @mcp.tool()
+@_after_save
 def apply_record_migration(plan: dict) -> dict:
     """Apply a reviewed migration manifest, preserving the original database."""
     return apply_migration(VAULT_PATH, plan)
@@ -723,7 +790,7 @@ def cli_main(argv=None):
 def cli_entry():
     if len(sys.argv) == 1:
         from obsidian_agent.claude_title_watch import watch_when_enabled
-        with watch_when_enabled(VAULT_PATH, SETTINGS.config):
+        with sync_events.startup(SETTINGS), watch_when_enabled(VAULT_PATH, SETTINGS.config):
             mcp.run()
         return 0
     return cli_main(sys.argv[1:])

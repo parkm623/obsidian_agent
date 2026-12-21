@@ -1,5 +1,7 @@
 # Google Drive 백업
 
+[여러 PC 간 동기화](drive-sync.md)는 전용 비공개 폴더를 사용한다. 동기화 파일은 이 백업의 업로드·복구 검증 이력에 포함하지 않는다.
+
 [새 PC 자동 복원](new-pc-restore.md)은 이 폴더에 저장한 프로젝트 ZIP과 그룹·번호 JSON을 사용한다. 새 PC의 Google 인증은 읽기 전용이고 기존 예약 업로드와 독립적이다.
 
 명시적으로 등록하고 Drive 백업 대상으로 설정된 프로젝트를 ChatGPT/Codex에 연결된 Google Drive 플러그인으로 각각 ZIP으로 올린다.

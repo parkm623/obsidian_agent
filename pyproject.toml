@@ -19,6 +19,7 @@ drive = ["google-auth-oauthlib>=1.2.2,<2"]
 [project.scripts]
 obsidian-agent = "obsidian_agent.drive_restore:launch"
 obsidian-agent-restore = "obsidian_agent.drive_restore:main"
+obsidian-agent-sync = "obsidian_agent.drive_sync:main"
 
 [tool.setuptools]
 py-modules = ["server"]

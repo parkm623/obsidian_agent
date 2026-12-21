@@ -54,6 +54,9 @@ class RecordHookAdapter:
                   and (client != 'codex' or _prompt_kind(text) == 'conversation'))
         if daily_enabled(store.vault):
             delivery = enqueue(store, source, raw) if field else None
+            if prompt or event == 'Stop':
+                from obsidian_agent.sync_events import hook_event
+                hook_event(store, reg, event, client, sid)
             if prompt:
                 try:
                     context = read_note_context(store.vault, reg['project_id'], sid, client,
@@ -64,6 +67,9 @@ class RecordHookAdapter:
                     return {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': context['text']}}
             return {}
         receipt = store.append(raw, source)
+        if prompt or event == 'Stop':
+            from obsidian_agent.sync_events import hook_event
+            hook_event(store, reg, event, client, sid)
         result = {}
         try:
             projection = project_records(self.registry.vault, reg['project_id'])
