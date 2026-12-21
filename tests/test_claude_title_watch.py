@@ -1,9 +1,14 @@
+from contextlib import nullcontext
 from hashlib import sha256
+from unittest.mock import Mock, patch
 
-from obsidian_agent.claude_title_watch import SelectedChats
-from obsidian_agent.conversation_access import list_conversations, read_conversation
+from obsidian_agent.claude_title_watch import SelectedChats, _follow_selected
+from obsidian_agent.conversation_access import link_continuation, list_conversations, read_conversation
+from obsidian_agent.daily_chat import policy_path, select_source
+from obsidian_agent.desktop_relay import issue
 from obsidian_agent.history_import import import_history
 from obsidian_agent.mcp_chat import McpChat
+from obsidian_agent.record_io import atomic, encoded
 from tests.record_helpers import RecordCase
 
 
@@ -22,6 +27,100 @@ class ClaudeTitleTests(RecordCase):
         token = sha256(prompt.encode()).hexdigest() if prompt else None
         sample = dict(url=self.url, title=title, prompt_hash=token, project=project or self.project)
         self.selected.apply(sample, *self.selected.candidates())
+
+    def desktop(self, name='one', prompt='질문\r\n전문', **metadata):
+        if not policy_path(self.vault).exists():
+            atomic(policy_path(self.vault), encoded(dict(schema=1, sources={})))
+            select_source(self.vault, self.pid, 'claude', self.project)
+        key = issue(self.relay, self.project, name)
+        self.relay.sync(key, 'turn', prompt, service='claude', **metadata)
+        return key
+
+    def sample(self, **fields):
+        sample = dict(url=self.url, project=self.project, title='자동 제목',
+                      prompt_hash=sha256('질문\n전문'.encode()).hexdigest())
+        return {**sample, **fields}
+
+    def test_reopen_links_only_stable_observations_and_syncs_metadata_once(self):
+        self.selected.save_list(self.project, [dict(url=self.url, title='자동 제목')])
+        with patch('obsidian_agent.record_store.now', return_value='2025-02-13T04:40:00+00:00'):
+            key = self.desktop()
+        with patch('obsidian_agent.record_store.now', return_value='2025-02-13T04:55:36+00:00'):
+            self.relay.reply(key, 'turn', '최종 답변')
+        self.assertTrue(list_conversations(self.vault, self.pid)[0]['link_pending'])
+        sample = self.sample(prompt_time=None, reply_time='2025-02-13T04:55:45.0000000Z')
+        # First poll still has the old header. Reopening and idle polls must be idempotent.
+        read = Mock(side_effect=[dict(sample, title='다른 제목'), sample, sample, sample])
+        stop = Mock()
+        stop.is_set.side_effect = [False] * 5 + [True, True]
+        settings = object()
+        with patch('obsidian_agent.claude_title_watch.reader', return_value=nullcontext(read)), \
+                patch('obsidian_agent.drive_sync.sync_desktop_delivery', return_value={'status': 'synced'}) as sync:
+            _follow_selected(self.vault, self.selected.projects, stop, settings)
+        self.assertEqual([c.args[0]['checkPrompt'] for c in read.call_args_list], [True, True, True, False])
+        question, reply, title = self.store.list()
+        self.assertEqual(title['source']['event_name'], 'ObservedTitle')
+        self.assertEqual(title['source']['messages'], [])
+        sync.assert_called_once_with(settings, self.pid, {'record_id': title['record_id']})
+        self.assertEqual(self.relay.sync(key, 'turn', '질문\r\n전문', service='claude')['record_id'], question['record_id'])
+        self.assertEqual(self.relay.reply(key, 'turn', '최종 답변')['record_id'], reply['record_id'])
+        self.relay.sync(key, 'two', '이어서', service='claude')
+        chat, = list_conversations(self.vault, self.pid)
+        self.assertEqual((chat['conversation_url'], chat['title'], chat['message_count']), (self.url, '자동 제목', 3))
+        self.assertFalse(chat['link_pending'])
+
+    def test_desktop_requires_matching_clock_and_same_turn(self):
+        key = self.desktop()
+        self.relay.reply(key, 'turn', '답변')
+        self.relay.sync(key, 'next', '질문\n전문', service='claude')
+        for sample in [self.sample(), self.sample(reply_time='recent'),
+                       self.sample(prompt_time='yesterday'), self.sample(prompt_time='2024-01-01T12:30:00Z'),
+                       self.sample(prompt_time='recent', project='other')]:
+            self.selected.apply(sample, *self.selected.candidates())
+        self.assertEqual(len(self.store.list()), 3)
+        self.selected.apply(self.sample(prompt_time='recent'), *self.selected.candidates())
+        self.assertEqual(self.store.list()[-1]['source']['conversation_url'], self.url)
+
+    def test_desktop_duplicate_prompt_and_existing_url_stay_separate(self):
+        self.desktop('owner', prompt='다른 대화', conversation_url=self.url, conversation_title='자동 제목')
+        self.desktop('new')
+        self.selected.apply(self.sample(prompt_time='recent'), *self.selected.candidates())
+        self.desktop('duplicate')
+        other = self.url.replace('11111111-', '33333333-')
+        self.selected.apply(self.sample(prompt_time='recent', url=other), *self.selected.candidates())
+        self.assertEqual(len(self.store.list()), 3)
+        self.assertEqual(len(list_conversations(self.vault, self.pid)), 3)
+
+    def test_desktop_rechecks_source_and_last_question_after_sampling(self):
+        key = self.desktop()
+        cached = self.selected.candidates()
+        self.desktop('racing')
+        with self.assertRaisesRegex(ValueError, 'candidates changed'):
+            self.selected.apply(self.sample(prompt_time='recent'), *cached)
+        self.relay.sync(key, 'two', '새 질문', service='claude')
+        with self.assertRaisesRegex(ValueError, 'question changed'):
+            self.selected.apply(self.sample(prompt_time='recent'), *cached)
+        cached = self.selected.candidates()
+        atomic(policy_path(self.vault), encoded(dict(schema=1, sources={})))
+        sample = self.sample(prompt_time='recent', prompt_hash=sha256('새 질문'.encode()).hexdigest())
+        with self.assertRaises(ValueError):
+            self.selected.apply(sample, *cached)
+        fresh = SelectedChats(self.vault, self.selected.projects)
+        known, pending = fresh.candidates()
+        self.assertTrue(all(not turn.local for turns in pending.values() for _, turn, _ in turns))
+        self.assertIsNone(fresh.apply(sample, known, pending))
+        self.assertEqual(len(self.store.list()), 3)
+
+    def test_renaming_primary_does_not_bind_unrelated_continuation(self):
+        owner = self.desktop('owner', prompt='이전 대화', conversation_url=self.url, conversation_title='제목')
+        self.desktop('child')
+        chats = list_conversations(self.vault, self.pid)
+        parent, = [c for c in chats if c['conversation_url']]
+        child, = [c for c in chats if not c['conversation_url']]
+        link_continuation(self.vault, self.pid, child['conversation_id'], parent['conversation_id'])
+        self.selected.apply(self.sample(), *self.selected.candidates())
+        meta, = [r['source'] for r in self.store.list() if r['source']['event_name'] == 'ObservedTitle']
+        self.assertEqual(meta['session_id'], owner)
 
     def test_title_alone_then_followup_and_duplicate_observation(self):
         self.relay.sync('stable', 'one', 'first', conversation_title='Initial', conversation_url=self.url)

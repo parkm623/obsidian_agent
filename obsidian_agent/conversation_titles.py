@@ -4,10 +4,39 @@ import os
 from pathlib import Path
 import re
 
-from obsidian_agent.record_io import atomic, checked, encoded, guarded_atomic, matching_generated, read_json
+from obsidian_agent.record_io import atomic, checked, digest, encoded, guarded_atomic, matching_generated, read_json
 
 
-def observe_claude_title(vault, project_id, record_id, conversation_url, title):
+def _check_desktop_binding(store, project, sid, anchor, url, revision):
+    """Recheck an automatic first link under the receipt lock, after UI sampling."""
+    from obsidian_agent.conversation_catalog import native_claude_chat
+    from obsidian_agent.desktop_relay import require_session
+    from obsidian_agent.project_identity import resolve_project
+    require_session(store, sid)
+    registration = resolve_project(store.vault, 'claude', source_project=project, project_id=store.project_id)
+    if not registration or 'claude' not in registration['clients']:
+        raise ValueError('Claude Desktop source changed')
+    latest = None
+    rows = store.list()
+    for row in rows:
+        src = row['source']
+        if ((src.get('conversation_url') or '').lower() == url
+                or native_claude_chat(src) == url.rsplit('/', 1)[1]):
+            raise ValueError('Claude chat URL is already recorded')
+        if src['client'] == 'mcp-chat' and src['session_id'] == sid:
+            if src.get('conversation_url'):
+                raise ValueError('Claude Desktop session is no longer unbound')
+            if src['event_name'] == 'UserMessage':
+                latest = row['record_id']
+    if latest != anchor:
+        raise ValueError('Claude Desktop question changed')
+    # A second session may have saved the same question while the UI was sampled.
+    if digest(encoded([r['receipt_sha256'] for r in rows])) != revision:
+        raise ValueError('Claude Desktop candidates changed')
+
+
+def observe_claude_title(vault, project_id, record_id, conversation_url, title, *,
+                         auto_project=None, expected_revision=None, settings=None):
     """Attach an observed chat identity/title to a selected existing receipt."""
     from obsidian_agent.record_store import RecordStore
     from obsidian_agent.record_views import project_records
@@ -20,6 +49,7 @@ def observe_claude_title(vault, project_id, record_id, conversation_url, title):
     url = conversation_url.lower()
     title = title.strip()
     store = RecordStore(vault, project_id)
+    added = None
     with project_lock(store.vault, '_mcp_chat_' + project_id):
         if not store.registry.get(project_id)['enabled']:
             raise ValueError('Project recording is stopped')
@@ -36,10 +66,17 @@ def observe_claude_title(vault, project_id, record_id, conversation_url, title):
         latest = next((r['source'] for r in reversed(history) if r['source'].get('conversation_title')), {})
         if latest.get('conversation_url') != url or latest.get('conversation_title') != title:
             payload = dict(conversation_url=url, conversation_title=title, anchor_record=record_id)
-            store.append(encoded(payload), dict(kind='conversation_metadata', client=client, service='claude',
+            def check():
+                _check_desktop_binding(store, auto_project, sid, record_id, url, expected_revision)
+            added = store.append(encoded(payload), dict(kind='conversation_metadata', client=client, service='claude',
                 session_id=sid, event_name='ObservedTitle', event_id=history[-1]['record_id'],
-                conversation_url=url, conversation_title=title, messages=[], coverage=['observed_title_and_url_only']))
-    return project_records(vault, project_id)
+                conversation_url=url, conversation_title=title, messages=[], coverage=['observed_title_and_url_only']),
+                check_scope=check if auto_project is not None else None)
+    result = project_records(vault, project_id)
+    if added and settings is not None:
+        from obsidian_agent.drive_sync import sync_desktop_delivery
+        result['drive_sync'] = sync_desktop_delivery(settings, project_id, {'record_id': added['record_id']})
+    return result
 
 
 def codex_titles(session_ids):

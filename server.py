@@ -209,7 +209,7 @@ def update_claude_chat_title(project_id: str, record_id: str, conversation_url: 
     Use only when the receipt is known to belong to this exact open chat. Never guess from a similar title.
     """
     from obsidian_agent.conversation_titles import observe_claude_title
-    return observe_claude_title(VAULT_PATH, project_id, record_id, conversation_url, title)
+    return observe_claude_title(VAULT_PATH, project_id, record_id, conversation_url, title, settings=SETTINGS)
 
 
 @mcp.tool()
@@ -798,7 +798,7 @@ def cli_main(argv=None):
 def cli_entry():
     if len(sys.argv) == 1:
         from obsidian_agent.claude_title_watch import watch_when_enabled
-        with sync_events.startup(SETTINGS), watch_when_enabled(VAULT_PATH, SETTINGS.config):
+        with sync_events.startup(SETTINGS), watch_when_enabled(VAULT_PATH, SETTINGS.config, settings=SETTINGS):
             mcp.run()
         return 0
     return cli_main(sys.argv[1:])

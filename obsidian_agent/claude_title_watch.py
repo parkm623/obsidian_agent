@@ -2,6 +2,7 @@
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -14,7 +15,9 @@ import threading
 from uuid import UUID
 
 from obsidian_agent.conversation_titles import observe_claude_title
+from obsidian_agent.conversation_catalog import group_conversations
 from obsidian_agent.conversation_view import native_claude_chat, readable_name
+from obsidian_agent.desktop_relay import is_desktop, require_session
 from obsidian_agent.project_registry import ProjectRegistry
 from obsidian_agent.record_io import read_json
 from obsidian_agent.record_store import RecordStore
@@ -28,10 +31,71 @@ def recent(stamp, now):
     return 0 <= (now - datetime.fromisoformat(stamp)).total_seconds() <= 180
 
 
+def _time_matches(observed, received):
+    if not received:
+        return False
+    if observed == 'recent':
+        return recent(received, datetime.now(timezone.utc))
+    try:
+        delta = datetime.fromisoformat(observed) - datetime.fromisoformat(received)
+        return abs(delta.total_seconds()) <= 180
+    except (TypeError, ValueError):
+        return False
+
+
+@dataclass(frozen=True)
+class Turn:
+    anchor: str
+    token: str
+    desktop: bool
+    prompt_time: str
+    reply_time: str | None
+    revision: str
+    local: bool
+
+    def matches(self, sample):
+        # Only older non-desktop relays accepted an already freshness-checked hash.
+        if not self.desktop and 'prompt_time' not in sample and 'reply_time' not in sample:
+            return recent(self.prompt_time, datetime.now(timezone.utc))
+        if sample.get('prompt_time'):
+            return _time_matches(sample['prompt_time'], self.prompt_time)
+        return _time_matches(sample.get('reply_time'), self.reply_time)
+
+
+def _last_turn(store, chat, revision):
+    # Only use the reply to this exact question, never another turn's clock.
+    reply = None
+    for key in reversed(chat['records']):
+        row = store.read(key)[0]
+        src = row['source']
+        if (src['kind'] != 'model_relay' or src['client'] != 'mcp-chat'
+                or src.get('service', 'claude') != 'claude' or not src['messages']):
+            continue
+        msg = src['messages'][0]
+        if src['event_name'] == 'UserMessage':
+            text = msg['text'].replace('\r\n', '\n')
+            if not text.strip():
+                return
+            paired = reply and reply[:2] == (src['session_id'], msg['message_id'].removeprefix('user:'))
+            desktop = is_desktop(src['session_id'])
+            local = True
+            if desktop and not chat.get('conversation_url'):
+                try:
+                    require_session(store, src['session_id'])
+                except (OSError, ValueError):
+                    # Restored receipts still count for ambiguity, but cannot start a UI scan.
+                    local = False
+            return Turn(key, hashlib.sha256(text.encode()).hexdigest(), desktop,
+                        row['received_at'], reply[2] if paired else None, revision, local)
+        if not reply and src['event_name'] == 'PreparedReply':
+            reply = src['session_id'], msg['message_id'].removeprefix('assistant:'), row['received_at']
+
+
 class SelectedChats:
-    def __init__(self, vault, projects):
+    def __init__(self, vault, projects, settings=None):
         self.vault = vault
         self.projects = projects
+        self.settings = settings
         self.cache = {}
 
     def _catalog(self, store):
@@ -43,11 +107,21 @@ class SelectedChats:
         if not cached or cached[0] != stamp:
             manifest = read_json(path)
             chats = [c for c in manifest.get('conversations', []) if c['service'] == 'Claude']
+            now = datetime.now(timezone.utc)
             for chat in chats:
+                if chat.get('continuation_ids'):
+                    # A combined note's title belongs only to its primary source.
+                    groups = group_conversations([store.read(k)[0] for k in chat['records']],
+                                                 manifest['conversation_paths'])
+                    chat['records'] = [r['record_id'] for r in groups.get(chat['conversation_id'], [])]
                 if not chat.get('conversation_url') and chat['records']:
                     native = native_claude_chat(store.read(chat['records'][0])[0]['source'])
                     if native:
                         chat['conversation_url'] = 'https://claude.ai/chat/' + native
+                if store.project_id in self.projects and (
+                        not chat.get('conversation_url') or recent(chat['last_received_at'], now)):
+                    # Cache only the fingerprint and times between polls, not user text.
+                    chat['_turn'] = _last_turn(store, chat, manifest['revision'])
             self.cache[store.project_id] = stamp, chats, manifest.get('claude_project_list')
         return self.cache[store.project_id][1]
 
@@ -75,7 +149,7 @@ class SelectedChats:
             project_records(self.vault, pid, claude_project_list=roster)
 
     def candidates(self):
-        """Known chat URLs and recent, unbound user turns in mapped Claude projects."""
+        """Include unresolved desktop turns so reopening a chat can finish linking."""
         known, pending = {}, {}
         now = datetime.now(timezone.utc)
         for reg in ProjectRegistry(self.vault).list():
@@ -87,23 +161,14 @@ class SelectedChats:
                 url = (chat.get('conversation_url') or '').lower()
                 if CHAT_URL.fullmatch(url):
                     known.setdefault(url, []).append((store, chat))
-                if pid in self.projects and recent(chat['last_received_at'], now):
-                    for key in reversed(chat['records']):
-                        row = store.read(key)[0]
-                        if not recent(row['received_at'], now):
-                            break
-                        source = row['source']
-                        if source['kind'] == 'model_relay' and source['event_name'] == 'UserMessage':
-                            prompt = source['messages'][0]['text']
-                            if prompt:
-                                token = hashlib.sha256(prompt.encode()).hexdigest()
-                                pending.setdefault((self.projects[pid], token), []).append((store, key, url))
-                            break
+                turn = chat.get('_turn')
+                if turn and ((turn.desktop and not url) or recent(turn.reply_time or turn.prompt_time, now)):
+                    pending.setdefault((self.projects[pid], turn.token), []).append((store, turn, url))
         return known, pending
 
     def apply(self, sample, known, pending):
         url, title = sample['url'], sample['title']
-        if not CHAT_URL.fullmatch(url) or not title.strip():
+        if not CHAT_URL.fullmatch(url) or not 0 < len(title.strip()) <= 500:
             return
         matches = known.get(url, [])
         turns = pending.get((sample.get('project'), sample.get('prompt_hash')), [])
@@ -115,10 +180,13 @@ class SelectedChats:
             if project and project != sample.get('project'):
                 return
         if len(turns) == 1:
-            owner, anchor, bound_url = turns[0]
-            if not bound_url and (not matches or matches[0][0].project_id == owner.project_id):
-                observe_claude_title(self.vault, owner.project_id, anchor, url, title)
-                return
+            owner, turn, bound_url = turns[0]
+            if (not bound_url and turn.local and turn.matches(sample)
+                    and (not matches or not turn.desktop and matches[0][0].project_id == owner.project_id)):
+                return observe_claude_title(self.vault, owner.project_id, turn.anchor, url, title,
+                                            auto_project=sample['project'] if turn.desktop else None,
+                                            expected_revision=turn.revision,
+                                            settings=self.settings)
         if matches:
             if chat['title_origin'] == '원래 제목' and chat['title'] == readable_name(title):
                 return
@@ -134,7 +202,8 @@ class SelectedChats:
                 if not anchor and src['kind'] in ('import', 'history_import', 'desktop_snapshot'):
                     anchor = key
             if anchor:
-                observe_claude_title(self.vault, store.project_id, anchor, url, title)
+                return observe_claude_title(self.vault, store.project_id, anchor, url, title,
+                                            settings=self.settings)
 
 
 @contextmanager
@@ -159,7 +228,7 @@ def reader():
                 proc.kill()
 
 
-def follow(vault, projects, stop):
+def follow(vault, projects, stop, settings=None):
     # Several desktop clients may start an MCP for the same vault. The mutex is
     # local to this Windows login, so another PC can watch its own Claude window.
     import ctypes
@@ -175,15 +244,15 @@ def follow(vault, projects, stop):
             existed = ctypes.get_last_error() == 183
             try:
                 if not existed:
-                    _follow_selected(vault, projects, stop)
+                    _follow_selected(vault, projects, stop, settings)
                     return
             finally:
                 windows.CloseHandle(mutex)
         stop.wait(12)
 
 
-def _follow_selected(vault, projects, stop):
-    selected = SelectedChats(vault, projects)
+def _follow_selected(vault, projects, stop, settings=None):
+    selected = SelectedChats(vault, projects, settings)
     while not stop.is_set():
         try:
             with reader() as sample:
@@ -192,7 +261,7 @@ def _follow_selected(vault, projects, stop):
                 while not stop.is_set():
                     known, pending = selected.candidates()
                     projects_to_check = {project for (project, _), turns in pending.items()
-                                         if any(not url for _, _, url in turns)}
+                                         if len(turns) == 1 and turns[0][1].local and not turns[0][2]}
                     list_projects = selected.list_projects()
                     request = dict(urls=list(known), projects=sorted(projects_to_check),
                                    listProjects=sorted(list_projects), checkPrompt=bool(projects_to_check))
@@ -218,13 +287,13 @@ def _follow_selected(vault, projects, stop):
 
 
 @contextmanager
-def watch_when_enabled(vault, config):
-    settings = config.get('claude_desktop_titles', {})
-    if os.name != 'nt' or not isinstance(settings, dict) or settings.get('enabled') is not True:
+def watch_when_enabled(vault, config, *, settings=None):
+    options = config.get('claude_desktop_titles', {})
+    if os.name != 'nt' or not isinstance(options, dict) or options.get('enabled') is not True:
         yield
         return
     try:
-        projects = {str(UUID(pid)): str(UUID(remote)) for pid, remote in settings.get('projects', {}).items()}
+        projects = {str(UUID(pid)): str(UUID(remote)) for pid, remote in options.get('projects', {}).items()}
         if len(set(projects.values())) != len(projects):
             raise ValueError('Repeated project mapping')
     except (AttributeError, TypeError, ValueError):
@@ -232,7 +301,7 @@ def watch_when_enabled(vault, config):
         yield
         return
     stop = threading.Event()
-    thread = threading.Thread(target=follow, args=(vault, projects, stop), name='claude-title-watch', daemon=True)
+    thread = threading.Thread(target=follow, args=(vault, projects, stop, settings), name='claude-title-watch', daemon=True)
     thread.start()
     try:
         yield
