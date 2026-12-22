@@ -3,6 +3,7 @@ from collections import Counter
 
 from obsidian_agent.capture_status import _queue, _receipt_errors, _sources
 from obsidian_agent.daily_chat import CHAT_URLS, IMAGE_ONLY, policy_path
+from obsidian_agent.project_identity import auto_save_enabled
 from obsidian_agent.record_io import read_json
 from obsidian_agent.record_store import RecordStore
 
@@ -114,15 +115,17 @@ def verify_chat_capture(vault, project_id, source_conversation_id, chat_id, mess
         raise ValueError('Observed service chat does not match the selected source')
     issues, last = _compare(original, source)
     counts = Counter(issue['reason'] for issue in issues)
+    registration = store.registry.get(project_id)
     action = 'review'
     if not counts:
         action = 'none'
-    elif store.registry.get(project_id)['enabled'] and chat['note_state'] != 'conflict':
+    elif registration['enabled'] and chat['note_state'] != 'conflict':
         if set(counts) == {'pending'}:
             action = 'flush_daily_chat_notes'
         elif set(counts) == {'unverified'}:
             action = 'need_older'
-        elif (set(counts) == {'not_saved'} and last == len(source.saved) - 1 and not source.queued
+        elif (auto_save_enabled(registration) and set(counts) == {'not_saved'}
+              and last == len(source.saved) - 1 and not source.queued
               and all(k[0] == 'message_id' for k in original) and _selected(store, chat['service'])):
             action = 'catch_up_daily_chat'
     return dict(project_id=project_id, source_conversation_id=source_conversation_id,

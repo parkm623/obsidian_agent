@@ -6,6 +6,7 @@ from obsidian_agent.notes import extract_links
 from obsidian_agent.record_store import RecordStore
 from obsidian_agent.record_io import atomic, guarded_atomic, compact_generated_backup, matching_generated, checked, digest, encoded, read_json, recording_lock
 from obsidian_agent.project_home import home_name, initial_project_text, project_note_path
+from obsidian_agent.project_identity import auto_save_enabled
 from obsidian_agent.message_origin import classify_messages, LABELS
 from obsidian_agent.history_scope import scope_review_required
 from obsidian_agent.record_chat_view import chat_path, render_chat
@@ -81,7 +82,7 @@ def project_records(vault, project_id, history_by_chat=None, *, claude_project_l
         pending_views = PendingViews(store, manifest)
         if claude_project_list is not None:
             reg = store.registry.get(project_id)
-            if not reg['enabled'] or 'claude' not in reg['clients']:
+            if not auto_save_enabled(reg) or 'claude' not in reg['clients']:
                 raise ValueError('Project recording is stopped')
             manifest['claude_project_list'] = claude_project_list
         if history_by_chat is True:

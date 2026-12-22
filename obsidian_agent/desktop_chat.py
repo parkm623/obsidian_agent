@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from obsidian_agent.conversations import MAX_INPUT_BYTES, _object
+from obsidian_agent.project_identity import auto_save_enabled, require_auto_save
 from obsidian_agent.record_context import build_context
 from obsidian_agent.record_io import atomic, digest, encoded, now, read_json
 from obsidian_agent.record_store import RecordStore
@@ -131,7 +132,7 @@ class DesktopChat:
     def accepts_url(self, url):
         try:
             binding = self.binding()
-            return bool(binding and self.store.registry.get(self.store.project_id)['enabled']
+            return bool(binding and auto_save_enabled(self.store.registry.get(self.store.project_id))
                         and response_identity(url)[0] == binding['organization_id'])
         except ValueError:
             return False
@@ -166,7 +167,7 @@ class DesktopChat:
                           service='claude')
             if title:
                 source['conversation_title'] = title
-            receipt = self.store.append(raw, source)
+            receipt = self.store.append(raw, source, check_scope=lambda: require_auto_save(self.store))
             try:
                 views = project_records(self.store.vault, self.store.project_id)
             except (OSError, ValueError):
@@ -187,7 +188,7 @@ class DesktopChat:
             age = (datetime.now(timezone.utc) - datetime.fromisoformat(collector['heartbeat_at'])).total_seconds()
             if age > 15 or age < 0:
                 collector = dict(collector, state='stale')
-        return dict(binding=self.binding(), enabled=self.store.registry.get(self.store.project_id)['enabled'],
+        return dict(binding=self.binding(), enabled=auto_save_enabled(self.store.registry.get(self.store.project_id)),
                     snapshot_count=len(rows), last_saved_at=rows[-1]['received_at'] if rows else None,
                     collector=collector,
                     coverage=COVERAGE, live_verified=False, automatic_context_restoration=False,

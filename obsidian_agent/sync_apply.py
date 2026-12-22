@@ -50,6 +50,8 @@ def _registrations(vault, rows, current, merged, roots):
     updated = originals.copy()
     for pid, incoming in merged.items():
         previous = originals.get(pid, {})
+        if previous.get('drive_paused', False):
+            raise ValueError('Cannot apply synchronized settings to a locally paused project')
         root = previous.get('project_root')
         if previous:
             if any(previous[k] != incoming[k] for k in ('project_name', 'activated_at')):

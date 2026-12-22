@@ -6,6 +6,21 @@ from obsidian_agent.project_registry import ProjectRegistry
 from obsidian_agent.record_io import checked, read_json
 
 
+def auto_save_enabled(registration):
+    """Legacy projects inherit both features. A stopped project permits neither."""
+    return registration.get('enabled') is True and registration.get('auto_save', True) is True
+
+
+def auto_context_enabled(registration):
+    return registration.get('enabled') is True and registration.get('auto_context', True) is True
+
+
+def require_auto_save(store):
+    """Check again inside the write lock, even for previously authorized sessions."""
+    if not auto_save_enabled(store.registry.get(store.project_id)):
+        raise ValueError('Project recording is stopped or automatic saving is disabled')
+
+
 def valid_service(service):
     return isinstance(service, str) and bool(re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', service))
 

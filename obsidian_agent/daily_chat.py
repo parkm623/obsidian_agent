@@ -6,9 +6,9 @@ from datetime import datetime, timezone, timedelta
 from itertools import chain, islice, pairwise
 from pathlib import Path
 
-from obsidian_agent.record_io import atomic, checked, digest, encoded, now, read_json
+from obsidian_agent.record_io import atomic, checked, digest, encoded, now, read_json, recording_lock
 from obsidian_agent.record_store import RecordStore, delivery_id
-from obsidian_agent.project_identity import relay_sources, valid_service
+from obsidian_agent.project_identity import auto_context_enabled, relay_sources, require_auto_save, valid_service
 from obsidian_agent.shared_work import project_lock
 
 KST = timezone(timedelta(hours=9))
@@ -32,7 +32,6 @@ def daily_enabled(vault):
 
 def select_source(vault, project_id, service, source_project, *, require_daily=True):
     """Add one explicitly selected source; do not replace an existing project's binding."""
-    from obsidian_agent.record_io import recording_lock
     store = RecordStore(vault, project_id)
     if (not valid_service(service)
             or not isinstance(source_project,str) or not source_project.strip() or len(source_project)>512):
@@ -76,11 +75,14 @@ def enqueue(store, source, raw):
         source['messages'][0]['source_time'] = now()
     payload = dict(source=source, raw=base64.b64encode(raw).decode('ascii'))
     path = _state(store, 'pending/' + datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f') + '-' + uuid.uuid4().hex + '.json')
-    atomic(path, encoded(payload))
+    with store.registry.publication_lock():
+        require_auto_save(store)
+        atomic(path, encoded(payload))
     return delivery_id(source, digest(raw))
 
 
 def flush(vault, project_id):
+    """Commit deliveries captured before a pause. Only the master stop blocks a flush."""
     from obsidian_agent.record_views import project_records
     store = RecordStore(vault, project_id)
     with project_lock(store.vault, '_daily_flush_' + project_id):
@@ -132,10 +134,15 @@ def read_note_context(vault, project_id, session, client, *, url=None, conversat
     if not isinstance(query, str) or type(max_chars) is not int or not 512 <= max_chars <= 8000:
         raise ValueError('Provide a text query and a context limit of 512..8000 characters')
     store = RecordStore(vault, project_id)
-    if not store.registry.get(project_id)['enabled']:
+    registration = store.registry.get(project_id)
+    if not registration['enabled']:
         raise ValueError('Project recording is stopped')
     if not isinstance(session, str) or not session.strip() or len(session)>512:
         raise ValueError('A stable chat key is required')
+    if type(force) is not bool:
+        raise ValueError('force must be a boolean')
+    if not force and not conversation_id and not auto_context_enabled(registration):
+        return dict(already_read=False, text='', context_status='auto_context_disabled')
     native_url = url
     if not native_url and client in CHAT_URLS:
         try:
@@ -155,7 +162,7 @@ def read_note_context(vault, project_id, session, client, *, url=None, conversat
         marker = checked(workspace,lock_root / project_id / (key + '.json'))
     with project_lock(lock_root, '_daily_read_' + key):
         day = datetime.now(KST).date().isoformat()
-        if not force and marker.exists() and read_json(marker)['day'] == day:
+        if auto_context_enabled(registration) and not force and marker.exists() and read_json(marker)['day'] == day:
             return dict(already_read=True, text='')
         manifest_path = store._path('views.json')
         manifest = read_json(manifest_path) if manifest_path.exists() else {}
@@ -195,7 +202,7 @@ def read_note_context(vault, project_id, session, client, *, url=None, conversat
             from obsidian_agent.auto_context import automatic_context
             reserve = min(len(note) + 1, max_chars // 3) if chat and note else 0
             result = automatic_context(store, query, max_chars - reserve, pending_session=(client, session),
-                                       exclude_record_id=exclude_record_id)
+                                       exclude_record_id=exclude_record_id, manual=force)
             if result['text']:
                 text = result['text']
                 if note and (chat or len(text) + len(note) + 1 <= max_chars):
@@ -205,7 +212,10 @@ def read_note_context(vault, project_id, session, client, *, url=None, conversat
         text = text[:max_chars]
         if check_scope is not None:
             check_scope()
-        atomic(marker,encoded(dict(day=day,note_path=rel,read_at=now(),manual=force)))
+        if store.registry.get(project_id) != registration:
+            raise ValueError('Project changed during the read')
+        if auto_context_enabled(registration):
+            atomic(marker,encoded(dict(day=day,note_path=rel,read_at=now(),manual=force)))
         return dict(already_read=False, note_path=rel, text=text)
 
 
@@ -314,8 +324,9 @@ def catch_up_dialogue(vault, project_id, service, source_project, chat_id, title
 
 def _selected_chat(vault, project_id, service, source_project, chat_id, title):
     store = RecordStore(vault, project_id)
+    require_auto_save(store)
     policy = read_json(policy_path(store.vault))
-    if (not valid_service(service) or not store.registry.get(project_id)['enabled'] or not source_project
+    if (not valid_service(service) or not source_project
             or policy['sources'].get(project_id, {}).get(service) != source_project):
         raise ValueError('Source project is not selected')
     if isinstance(chat_id, str) and re.fullmatch(r'ctx-[0-9a-f]{32}', chat_id):
@@ -367,7 +378,8 @@ def _save_excerpt(store, service, source_project, chat_id, url, title, excerpt):
             store.append(encoded(payload),dict(kind='conversation_metadata',client=service,service=service,
                 session_id=chat_id,event_name='VisibleChatExcerpt',event_id=digest(encoded(pairs)),
                 conversation_url=url,conversation_title=title,messages=[],excerpt_date=day,pairs=fresh,
-                coverage=['model_relayed_visible_pairs','continuity_unverified','attachments_not_collected']))
+                coverage=['model_relayed_visible_pairs','continuity_unverified','attachments_not_collected']),
+                check_scope=lambda: require_auto_save(store))
         return dict(status='excerpt_checked',new_pairs=len(fresh),conversation_url=url,
                     source_continuity_verified=False)
 
@@ -457,5 +469,6 @@ def import_dialogue(vault, project_id, service, source_project, chat_id, title, 
             payload['collection'] = 'native_history_and_dedicated_tab'
         store.append(encoded(payload),dict(kind='import', client=service, service=service, session_id=chat_id,
                      event_name='DailyVisibleDialogue', event_id=new[-1]['message_id'], messages=new,
-                     conversation_title=title,conversation_url=url,coverage=coverage))
+                     conversation_title=title,conversation_url=url,coverage=coverage),
+                     check_scope=lambda: require_auto_save(store))
         return dict(saved=len(new), conversation_url=url)

@@ -27,11 +27,20 @@ def _bindings(value):
     return value
 
 
+def _recording_preferences(row):
+    # Omit missing fields to retain legacy registrations. A Drive pause is device-only.
+    result = {key: row[key] for key in ('auto_save', 'auto_context') if key in row}
+    if any(type(value) is not bool for value in result.values()):
+        raise ValueError('Invalid project recording preference')
+    return result
+
+
 def _registration(row):
     # Only public registry fields belong in a project archive. Unknown local
     # extensions may contain device setup or credentials, even in an enrollment.
     result = {key: row[key] for key in ('schema', 'project_id', 'project_name', 'project_root',
                                         'vault_root', 'clients', 'enabled', 'activated_at')}
+    result.update(_recording_preferences(row))
     result['intervals'] = [dict(start=i['start'], end=i['end']) for i in row['intervals']]
     if 'relay_sources' in row:
         result['relay_sources'] = _bindings(row['relay_sources'])

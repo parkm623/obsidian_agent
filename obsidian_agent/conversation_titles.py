@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from obsidian_agent.record_io import atomic, checked, digest, encoded, guarded_atomic, matching_generated, read_json
+from obsidian_agent.project_identity import require_auto_save
 
 
 def _check_desktop_binding(store, project, sid, anchor, url, revision):
@@ -36,7 +37,7 @@ def _check_desktop_binding(store, project, sid, anchor, url, revision):
 
 
 def observe_claude_title(vault, project_id, record_id, conversation_url, title, *,
-                         auto_project=None, expected_revision=None, settings=None):
+                         auto_project=None, expected_revision=None, settings=None, automatic=False):
     """Attach an observed chat identity/title to a selected existing receipt."""
     from obsidian_agent.record_store import RecordStore
     from obsidian_agent.record_views import project_records
@@ -50,8 +51,11 @@ def observe_claude_title(vault, project_id, record_id, conversation_url, title, 
     title = title.strip()
     store = RecordStore(vault, project_id)
     added = None
+    automatic = automatic or auto_project is not None
     with project_lock(store.vault, '_mcp_chat_' + project_id):
-        if not store.registry.get(project_id)['enabled']:
+        if automatic:
+            require_auto_save(store)
+        elif not store.registry.get(project_id)['enabled']:
             raise ValueError('Project recording is stopped')
         source = store.read(record_id)[0]['source']
         client, sid = source['client'], source['session_id']
@@ -67,11 +71,13 @@ def observe_claude_title(vault, project_id, record_id, conversation_url, title, 
         if latest.get('conversation_url') != url or latest.get('conversation_title') != title:
             payload = dict(conversation_url=url, conversation_title=title, anchor_record=record_id)
             def check():
-                _check_desktop_binding(store, auto_project, sid, record_id, url, expected_revision)
+                require_auto_save(store)
+                if auto_project is not None:
+                    _check_desktop_binding(store, auto_project, sid, record_id, url, expected_revision)
             added = store.append(encoded(payload), dict(kind='conversation_metadata', client=client, service='claude',
                 session_id=sid, event_name='ObservedTitle', event_id=history[-1]['record_id'],
                 conversation_url=url, conversation_title=title, messages=[], coverage=['observed_title_and_url_only']),
-                check_scope=check if auto_project is not None else None)
+                check_scope=check if automatic else None)
     result = project_records(vault, project_id)
     if added and settings is not None:
         from obsidian_agent.drive_sync import sync_desktop_delivery

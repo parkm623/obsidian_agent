@@ -10,10 +10,10 @@ from mcp import McpError, types
 from obsidian_agent.daily_chat import daily_enabled, new_context_key, read_note_context
 from obsidian_agent import desktop_relay
 from obsidian_agent.mcp_chat import McpChat
-from obsidian_agent.project_identity import resolve_project
+from obsidian_agent.project_identity import auto_context_enabled, auto_save_enabled, resolve_project
 from obsidian_agent.record_io import read_json
 from obsidian_agent.recording_policy import (
-    DAILY_FOLLOWUP, DESKTOP_FOLLOWUP, FIRST_QUESTION, POLICY_REVISION, UNRESOLVED_NOTICE,
+    DESKTOP_FOLLOWUP, POLICY_REVISION, UNRESOLVED_NOTICE, daily_followup,
 )
 
 
@@ -72,6 +72,8 @@ async def identify(settings, service, *, ctx=None, cwd=None, source_project=None
     if registration is None:
         return unresolved()
     pid = registration['project_id']
+    save = auto_save_enabled(registration)
+    restore = auto_context_enabled(registration)
     daily = daily_enabled(vault)
     chat = McpChat(vault, pid)
     if cwd is not None or root is not None:
@@ -94,19 +96,22 @@ async def identify(settings, service, *, ctx=None, cwd=None, source_project=None
 
     result = dict(resolved=True, status='resolved', service=service, capture_mode=capture_mode,
                   project_id=pid, project_name=registration['project_name'],
+                  auto_save=save, auto_context=restore,
                   cadence='daily' if daily else 'per_turn', policy_revision=POLICY_REVISION,
                   automatic_invocation_guaranteed=False)
     try:
         if daily:
-            result.update(instructions=DAILY_FOLLOWUP if conversation_key is not None else FIRST_QUESTION,
-                          relay_required=False)
+            desktop = save and service == 'claude' and capture_mode == 'mcp-chat' and source_project is not None
+            followup = daily_followup(save, restore, needs_key=conversation_key is None and (restore or desktop))
+            if not save:
+                result['recording_ready'] = False
+            result.update(instructions=followup, relay_required=False)
             if conversation_key is not None:
                 result['conversation_key'] = conversation_key
                 workspace = settings.config.get('chat_context_workspaces', {}).get(pid, {}).get(service)
                 result.update(read_note_context(vault, pid, conversation_key, service, query=query, force=force,
                                                 state_workspace=workspace, check_scope=check_scope))
-                if (service == 'claude' and capture_mode == 'mcp-chat' and source_project is not None
-                        and not desktop_relay.is_desktop(conversation_key)):
+                if desktop and not desktop_relay.is_desktop(conversation_key):
                     check_scope()
                     try:
                         key = desktop_relay.issue(chat, source_project, conversation_key)
@@ -117,11 +122,19 @@ async def identify(settings, service, *, ctx=None, cwd=None, source_project=None
                     if key:
                         result.update(relay_key=key, relay_required=True, recording_ready=True,
                                       capture_cadence='per_turn', complete_transcript_verified=False,
-                                      instructions=DESKTOP_FOLLOWUP + DAILY_FOLLOWUP)
+                                      instructions=DESKTOP_FOLLOWUP + followup)
         else:
             guide = chat.guide(capture_mode)
             result.update(instructions=guide['instructions'], relay_required=guide['relay_required'],
                           recording_ready=guide['recording_ready'])
+            # A per-turn client normally gets context from the write response.
+            # With saving off, deliver it here without submitting a new message.
+            if not save and restore and conversation_key is not None:
+                from obsidian_agent.auto_context import automatic_context
+                if (not isinstance(conversation_key, str) or not conversation_key.strip()
+                        or len(conversation_key) > 512 or not isinstance(query, str)):
+                    raise ValueError('A stable chat key and text query are required')
+                result.update(automatic_context(chat.store, query, 8000))
         check_scope()
     except ScopeChanged:
         return unresolved()

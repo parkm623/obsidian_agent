@@ -90,8 +90,8 @@ def _validate(commit, scope):
         raise ValueError('Invalid record-only commit')
 
 
-def pull(drive, commits, scope):
-    """Read just the unknown commits. Uncommitted chunks are invisible and reusable."""
+def pull(drive, commits, scope, *, replay=(), on_packet=None):
+    """Read new commits and previously deferred packets. Never trust missing known data."""
     objects = _catalog(drive)
     for sha, commit in commits.items():
         if _name(sha) not in objects or any(_name(ref, True) not in objects
@@ -100,13 +100,22 @@ def pull(drive, commits, scope):
     records = []
     for name in sorted(objects):
         match = _FILE.fullmatch(name)
-        if match[1] or match[2] in commits:
+        if match[1]:
             continue
-        commit = _download(drive, objects, name)
-        _validate(commit, scope)
+        sha = match[2]
+        if sha in commits:
+            if sha not in replay:
+                continue
+            commit = commits[sha]
+        else:
+            commit = _download(drive, objects, name)
+            _validate(commit, scope)
+            commits[sha] = commit
         for packet in commit['packets']:
-            records.extend(_unpack(drive, objects, packet))
-        commits[match[2]] = commit
+            batch = _unpack(drive, objects, packet)
+            if on_packet:
+                on_packet(sha, batch)
+            records.extend(batch)
     return objects, records
 
 

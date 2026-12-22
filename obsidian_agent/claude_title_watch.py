@@ -18,6 +18,7 @@ from obsidian_agent.conversation_titles import observe_claude_title
 from obsidian_agent.conversation_catalog import group_conversations
 from obsidian_agent.conversation_view import native_claude_chat, readable_name
 from obsidian_agent.desktop_relay import is_desktop, require_session
+from obsidian_agent.project_identity import auto_save_enabled
 from obsidian_agent.project_registry import ProjectRegistry
 from obsidian_agent.record_io import read_json
 from obsidian_agent.record_store import RecordStore
@@ -127,7 +128,7 @@ class SelectedChats:
 
     def list_projects(self):
         return {self.projects[r['project_id']]: r['project_id'] for r in ProjectRegistry(self.vault).list()
-                if r['enabled'] and 'claude' in r['clients'] and r['project_id'] in self.projects}
+                if auto_save_enabled(r) and 'claude' in r['clients'] and r['project_id'] in self.projects}
 
     def save_list(self, project, rows):
         from obsidian_agent.record_views import project_records
@@ -154,7 +155,8 @@ class SelectedChats:
         now = datetime.now(timezone.utc)
         for reg in ProjectRegistry(self.vault).list():
             pid = reg['project_id']
-            if not reg['enabled'] or 'claude' not in reg['clients']:
+            if not auto_save_enabled(reg) or 'claude' not in reg['clients']:
+                self.cache.pop(pid, None)
                 continue
             store = RecordStore(self.vault, pid)
             for chat in self._catalog(store):
@@ -186,7 +188,7 @@ class SelectedChats:
                 return observe_claude_title(self.vault, owner.project_id, turn.anchor, url, title,
                                             auto_project=sample['project'] if turn.desktop else None,
                                             expected_revision=turn.revision,
-                                            settings=self.settings)
+                                            automatic=True, settings=self.settings)
         if matches:
             if chat['title_origin'] == '원래 제목' and chat['title'] == readable_name(title):
                 return
@@ -203,7 +205,7 @@ class SelectedChats:
                     anchor = key
             if anchor:
                 return observe_claude_title(self.vault, store.project_id, anchor, url, title,
-                                            settings=self.settings)
+                                            automatic=True, settings=self.settings)
 
 
 @contextmanager

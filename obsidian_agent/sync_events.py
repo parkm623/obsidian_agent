@@ -7,9 +7,9 @@ import sys
 from threading import Thread
 
 from obsidian_agent.config import load_settings
-from obsidian_agent.daily_chat import KST
+from obsidian_agent.daily_chat import KST, daily_enabled
 from obsidian_agent.drive_backup import load_policy
-from obsidian_agent.drive_sync import _ROOT, _file, _included, _scope, run_sync, sync_status
+from obsidian_agent.drive_sync import _ROOT, _file, _has_pending, _included, _scope, run_sync, sync_status
 from obsidian_agent.record_io import atomic, checked, digest, encoded
 
 
@@ -58,25 +58,43 @@ def before_chat(settings, service, key, *, new_chat=False):
         return
 
 
+def _sync_selected(settings, registration):
+    if not enabled(settings):
+        return False
+    try:
+        scope = _scope(settings.config['drive_sync'].get('project_ids'))
+        policy = load_policy(settings.vault_path)
+        if scope == 'enrolled' and policy and not policy['enabled']:
+            return False
+        return _included(registration, scope, policy)
+    except (OSError, ValueError, KeyError, TypeError):
+        # A bad Drive configuration must not strand locally queued messages.
+        return False
+
+
 def hook_event(store, registration, event, service, session):
-    """Always called after durable local capture. A Stop hook has a 15s client timeout."""
+    """Finish local daily captures independently of Drive. Stop has a 15s client timeout."""
     try:
         settings = load_settings(_ROOT)
-        if not enabled(settings) or settings.vault_path != store.vault:
+        if settings.vault_path != store.vault:
             return
-        options = settings.config['drive_sync']
-        if not _included(registration, _scope(options.get('project_ids')), load_policy(store.vault)):
-            return
-        if event == 'UserPromptSubmit':
+        selected = _sync_selected(settings, registration)
+        if event == 'UserPromptSubmit' and selected:
             before_chat(settings, service, session)
         elif event == 'Stop':
+            action = ['run']
+            if not selected:
+                if (not registration['enabled'] or not daily_enabled(store.vault)
+                        or not _has_pending(store.vault, store.project_id)):
+                    return
+                action = ['flush-local', '--project-id', store.project_id]
             # Run once and exit. Do not inherit the hook's stdin/stdout, pass prompt text,
             # or let a slow transfer kill a capture halfway through a client timeout.
             env = dict(os.environ, OBSIDIAN_AGENT_CONFIG=str(settings.config_path),
                        OBSIDIAN_VAULT_PATH=str(store.vault))
             if not settings.config_path.exists():
                 env.pop('OBSIDIAN_AGENT_CONFIG', None)
-            subprocess.Popen([sys.executable, '-B', '-m', 'obsidian_agent.drive_sync', 'run'],
+            subprocess.Popen([sys.executable, '-B', '-m', 'obsidian_agent.drive_sync', *action],
                              cwd=_ROOT, env=env, close_fds=True, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

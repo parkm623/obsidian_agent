@@ -6,7 +6,7 @@ from obsidian_agent import display_numbers
 from obsidian_agent.daily_chat import policy_path
 from obsidian_agent.drive_backup import _identifier, load_policy
 from obsidian_agent.group_backup import _merge_numbers
-from obsidian_agent.portable_backup import _registration
+from obsidian_agent.portable_backup import _recording_preferences, _registration
 from obsidian_agent.project_groups import (ProjectGroups, _check_reused_ids, _revision, _valid_id,
                                             _validate as validate_groups)
 from obsidian_agent.project_identity import valid_service
@@ -102,7 +102,8 @@ def _drive(data):
 
 
 def _project(pid, row):
-    _shape(row, _PROJECT | (set(row) & {'relay_sources', 'drive_backup'}))
+    optional = set(row) & {'relay_sources', 'drive_backup'}
+    _shape(row, _PROJECT | optional | _recording_preferences(row).keys())
     name = _project_name(row['project_name'])
     parts = _parts(name)
     clients = row['clients']
@@ -190,6 +191,9 @@ def _merge_project(old, left, right):
     for field in ('project_name', 'activated_at'):
         if left[field] != right[field] or old and old[field] != left[field]:
             raise ValueError('Project identity changed')
+    # A legacy client omitting an opt-out did not explicitly switch it back on.
+    inherited = _recording_preferences(old)
+    left, right = {**inherited, **left}, {**inherited, **right}
     sources = _mapping(*(row.get('relay_sources', {}) for row in (old, left, right)))
     row = _mapping(*({k: v for k, v in entry.items() if k != 'relay_sources'} for entry in (old, left, right)))
     if sources:

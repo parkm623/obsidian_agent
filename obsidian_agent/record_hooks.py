@@ -1,5 +1,6 @@
 """Project-bound lifecycle collection, independent of a particular chat."""
 from obsidian_agent.project_registry import ProjectRegistry
+from obsidian_agent.project_identity import auto_context_enabled, auto_save_enabled, require_auto_save
 from obsidian_agent.record_store import RecordStore
 from obsidian_agent.record_views import project_records
 from obsidian_agent.record_context import build_context
@@ -19,9 +20,13 @@ class RecordHookAdapter:
         event = payload.get('hook_event_name')
         if event not in ('SessionStart', 'UserPromptSubmit', 'Stop') or payload.get('stop_hook_active') is True:
             return {}
+        from obsidian_agent.project_note import process_project_note
+        process_project_note(self.registry.vault)
         reg = self.registry.resolve(payload.get('cwd', ''), client)
         if reg is None:
             return {}
+        save = auto_save_enabled(reg)
+        restore = auto_context_enabled(reg)
         sid = payload.get('session_id')
         if not isinstance(sid, str) or not sid:
             raise ValueError('Session ID required')
@@ -52,39 +57,41 @@ class RecordHookAdapter:
         from obsidian_agent.daily_chat import daily_enabled, enqueue, read_note_context
         prompt = (event == 'UserPromptSubmit' and isinstance(text, str) and text.strip()
                   and (client != 'codex' or _prompt_kind(text) == 'conversation'))
-        if daily_enabled(store.vault):
-            delivery = enqueue(store, source, raw) if field else None
-            if prompt or event == 'Stop':
-                from obsidian_agent.sync_events import hook_event
-                hook_event(store, reg, event, client, sid)
-            if prompt:
-                try:
-                    context = read_note_context(store.vault, reg['project_id'], sid, client,
-                                                query=text, max_chars=self.max_chars, exclude_record_id=delivery)
-                except (OSError, ValueError):
-                    return {'systemMessage': '입력은 저장 대기 중입니다. 이전 대화 조회를 다음 질문에 다시 시도합니다.'}
-                if context['text']:
-                    return {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': context['text']}}
-            return {}
-        receipt = store.append(raw, source)
+        daily = daily_enabled(store.vault)
+        delivery = None
+        if save and not daily:
+            receipt = store.append(raw, source, check_scope=lambda: require_auto_save(store))
+            delivery = receipt['record_id']
+        elif save and field:
+            delivery = enqueue(store, source, raw)
+        # Drive has its own opt-in. A context-only project may still need new records.
         if prompt or event == 'Stop':
             from obsidian_agent.sync_events import hook_event
             hook_event(store, reg, event, client, sid)
         result = {}
-        try:
-            projection = project_records(self.registry.vault, reg['project_id'])
-            if projection['conflicts']:
-                result['systemMessage'] = '원문 저장됨. 수동 편집 충돌로 일부 대화 노트 갱신이 보류됐습니다.'
-        except (OSError, ValueError):
-            result['systemMessage'] = '원문 저장됨. 노트 생성은 실패했습니다. rebuild_record_views로 재시도하세요.'
-        if event == 'SessionStart' or prompt:
+        if save and not daily:
             try:
-                context = build_context(self.registry.vault, reg['project_id'], self.max_chars,
-                                        query=text, exclude_record_id=receipt['record_id'])
-                if context['text']:
+                projection = project_records(self.registry.vault, reg['project_id'])
+                if projection['conflicts']:
+                    result['systemMessage'] = '원문 저장됨. 수동 편집 충돌로 일부 대화 노트 갱신이 보류됐습니다.'
+            except (OSError, ValueError):
+                result['systemMessage'] = '원문 저장됨. 노트 생성은 실패했습니다. rebuild_record_views로 재시도하세요.'
+        if restore and (prompt or (event == 'SessionStart' and not daily)):
+            try:
+                if daily:
+                    context = read_note_context(store.vault, reg['project_id'], sid, client,
+                                                query=text, max_chars=self.max_chars, exclude_record_id=delivery)
+                else:
+                    context = build_context(store.vault, reg['project_id'], self.max_chars,
+                                            query=text, exclude_record_id=delivery)
+                if context['text'] and auto_context_enabled(self.registry.get(reg['project_id'])):
                     result['hookSpecificOutput'] = {'hookEventName': event, 'additionalContext': context['text']}
             except (OSError, ValueError):
-                result.setdefault('systemMessage', '원문 저장됨. 이전 대화 조회에 실패했습니다.')
-        if field and (not isinstance(text, str) or not text.strip()):
+                if daily:
+                    prefix = '입력은 저장 대기 중입니다. ' if save else ''
+                    result['systemMessage'] = prefix + '이전 대화 조회를 다음 질문에 다시 시도합니다.'
+                else:
+                    result.setdefault('systemMessage', ('원문 저장됨. ' if save else '') + '이전 대화 조회에 실패했습니다.')
+        if save and not daily and field and (not isinstance(text, str) or not text.strip()):
             result['systemMessage'] = '이벤트 본문 누락: 불완전 기록입니다. 전사 파일은 읽지 않았습니다.'
         return result

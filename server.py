@@ -8,6 +8,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field
 from obsidian_agent.config import load_settings
 from obsidian_agent import sync_events
+from obsidian_agent import project_note
 from obsidian_agent.drive_sync import run_sync, sync_desktop_delivery, sync_status
 from obsidian_agent.record_api import RecordingService
 from obsidian_agent.record_store import RecordStore
@@ -42,7 +43,12 @@ mcp = FastMCP('Obsidian Records', instructions=MCP_INSTRUCTIONS)
 def _after_save(fn):
     @wraps(fn)
     def save(*args, **kwargs):
+        if fn.__name__ in ('sync_project_chat', 'save_project_reply', 'catch_up_daily_chat', 'import_daily_chat_messages'):
+            project_note.process_project_note(VAULT_PATH)
         result = fn(*args, **kwargs)
+        if fn.__name__ in ('register_recording_project', 'register_chat_project', 'select_daily_chat_source',
+                           'select_recording_source', 'set_project_recording'):
+            project_note.refresh_if_clean(VAULT_PATH)
         if isinstance(result, dict) and result.get('skipped') == 'daily_mode':
             return result
         if isinstance(result, dict) and result.get('desktop_relay') is True:
@@ -219,6 +225,7 @@ def read_daily_chat_context(project_id: str, conversation_key: str, service: str
     """Pass the first prompt as query once per Korean date. Read this project and only direct external
     selections from its default group. An explicit conversation_id reads just its linked note."""
     from obsidian_agent.daily_chat import read_note_context
+    project_note.process_project_note(VAULT_PATH)
     sync_events.before_chat(SETTINGS, service, conversation_key)
     state_workspace = SETTINGS.config.get('chat_context_workspaces', {}).get(project_id, {}).get(service)
     return read_note_context(VAULT_PATH, project_id, conversation_key, service,
@@ -368,10 +375,30 @@ async def resolve_recording_project(service: str, cwd: str | None = None, source
     When relay_required=true use relay_key for both storage calls on every Claude Desktop turn.
     If resolved=false, stop. Do not fall back to project lists or unscoped reads.
     """
+    if conversation_key is not None or new_chat:
+        project_note.process_project_note(VAULT_PATH)
     sync_events.before_chat(SETTINGS, service, conversation_key, new_chat=new_chat)
     return await identify(SETTINGS, service, ctx=ctx, cwd=cwd, source_project=source_project,
                           project_id=project_id, conversation_key=conversation_key, query=query,
                           force=force, capture_mode=capture_mode, new_chat=new_chat)
+
+
+@_group_tool
+def refresh_project_note(preserve_draft_as_copy: bool = False) -> dict:
+    """Create or refresh 프로젝트 관리.md. Only on explicit request, archive a draft before refreshing."""
+    return project_note.refresh_project_note(VAULT_PATH, preserve_draft_as_copy)
+
+
+@_group_tool
+def preview_project_note_changes() -> dict:
+    """Compare project checkboxes without applying edits or contacting Drive. Show before and after values."""
+    return project_note.preview_project_note_changes(VAULT_PATH)
+
+
+@_group_tool
+def apply_project_note_changes(preview_token: str) -> dict:
+    """Apply only explicitly approved project toggles from a fresh preview. Drive can include existing records."""
+    return project_note.apply_project_note_changes(VAULT_PATH, preview_token)
 
 
 @_group_tool
@@ -798,6 +825,8 @@ def cli_main(argv=None):
 def cli_entry():
     if len(sys.argv) == 1:
         from obsidian_agent.claude_title_watch import watch_when_enabled
+        project_note.process_project_note(VAULT_PATH)
+        project_note.refresh_if_clean(VAULT_PATH)
         with sync_events.startup(SETTINGS), watch_when_enabled(VAULT_PATH, SETTINGS.config, settings=SETTINGS):
             mcp.run()
         return 0

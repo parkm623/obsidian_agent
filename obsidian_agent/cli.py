@@ -21,6 +21,8 @@ ALIASES = {
     'capture-status': 'get_capture_status', 'capture-verify': 'verify_chat_capture',
     'capture-note': 'refresh_capture_note', 'capture-review': 'record_capture_review',
     'drive-backup-targets': 'list_drive_backup_targets',
+    'project-note': 'refresh_project_note', 'project-note-preview': 'preview_project_note_changes',
+    'project-note-apply': 'apply_project_note_changes',
     'record-list': 'list_records', 'record-read': 'read_record', 'record-import': 'import_project_records',
     'conversation-list': 'list_project_conversations', 'conversation-read': 'read_project_conversation',
     'conversation-sources': 'list_source_conversations',

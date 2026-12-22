@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 
 from obsidian_agent.conversations import MAX_INPUT_BYTES
+from obsidian_agent.project_identity import auto_save_enabled
 from obsidian_agent.record_io import atomic, encoded, now
 from obsidian_agent.shared_work import project_lock
 
@@ -174,7 +175,7 @@ def watch(bridge, port, target_id=None):
                 print(json.dumps({'state': 'observing', 'live_verified': False,
                                   'coverage': 'observed_snapshots_only'}), flush=True)
                 while True:
-                    if not bridge.binding() or not bridge.store.registry.get(bridge.store.project_id)['enabled']:
+                    if not bridge.binding() or not auto_save_enabled(bridge.store.registry.get(bridge.store.project_id)):
                         session.disconnected('recording_disabled')
                         return 0
                     try:

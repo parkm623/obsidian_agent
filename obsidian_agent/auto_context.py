@@ -10,6 +10,7 @@ from obsidian_agent.conversation_excerpts import is_excerpt
 from obsidian_agent.display_numbers import read_numbers
 from obsidian_agent.message_origin import classify_messages
 from obsidian_agent.message_search import _center, _match
+from obsidian_agent.project_identity import auto_context_enabled
 from obsidian_agent.record_io import digest, encoded
 from obsidian_agent.recording_policy import CONTEXT_NOTICE
 from obsidian_agent.search_scope import group_read
@@ -110,7 +111,7 @@ def _with_default_group(store, local, terms, numbers, max_chars):
     linked = []
     try:
         with group_read(store.vault, project_id=store.project_id) as scope:
-            for project, chat, classification in scope.sources(exclude_project_id=store.project_id):
+            for project, chat, classification in scope.sources(exclude_project_id=store.project_id, automatic=True):
                 linked.extend(_exchanges(project, chat.entry['conversation_id'], chat.sources,
                                          classification, terms))
             return _render(local + linked, store.project_id, numbers, max_chars)
@@ -159,11 +160,14 @@ def _render(exchanges, pid, numbers, max_chars):
     return text, truncated
 
 
-def automatic_context(store, query, max_chars, *, pending_session=None, exclude_record_id=None):
+def automatic_context(store, query, max_chars, *, pending_session=None, exclude_record_id=None, manual=False):
     """Read the whole local project plus just its directly selected external scope."""
     project = store.registry.get(store.project_id)
     if not project['enabled']:
         raise ValueError('Project recording is stopped')
+    if not manual and not auto_context_enabled(project):
+        return dict(text='', revision='', through_sequence=0, state_through_sequence=0,
+                    excluded_generated_messages=0, truncated=False, warnings=['auto_context_disabled'])
     terms = _terms(query)
     # Snapshot the queue before receipts so a concurrent flush cannot hide a turn.
     events = {}

@@ -9,6 +9,7 @@ from obsidian_agent.conversation_catalog import (
     catalog_inputs, conversation_key, current_messages, iter_conversations, service_name,
 )
 from obsidian_agent.daily_chat import _state, daily_enabled
+from obsidian_agent.project_identity import auto_context_enabled, auto_save_enabled
 from obsidian_agent.display_numbers import read_numbers
 from obsidian_agent.hook_pilot import MAX_EVENT_BYTES, _load
 from obsidian_agent.message_origin import classify_messages
@@ -238,6 +239,7 @@ def get_capture_status(vault, project_id):
     events, invalid, duplicates = _queue(store)
     errors = ['queue_invalid'] if invalid else []
     report = dict(project_id=project_id, project_name=reg['project_name'], project_number=projects.get(project_id),
+                  auto_save=auto_save_enabled(reg), auto_context=auto_context_enabled(reg),
                   enabled=reg['enabled'], daily_mode=daily_enabled(store.vault), checked_at=now(),
                   invalid_queue_count=invalid, duplicate_queue_count=duplicates, queue_count=len(events),
                   integrity='verified', complete_transcript_verified=False, errors=errors)

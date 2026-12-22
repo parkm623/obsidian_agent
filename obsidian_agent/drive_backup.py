@@ -78,6 +78,9 @@ def registration_status(vault, registration):
         return result
     result.update(folder_id=enrollment.get('folder_id'), automation_id=enrollment.get('automation_id'),
                   state='waiting_configuration')
+    if registration.get('drive_paused', False):
+        result['state'] = 'paused_locally'
+        return result
     try:
         policy = load_policy(vault)
     except (ValueError, OSError):

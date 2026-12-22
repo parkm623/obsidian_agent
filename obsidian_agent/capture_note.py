@@ -4,6 +4,7 @@ from datetime import datetime
 from obsidian_agent.conversation_catalog import readable_name
 from obsidian_agent.daily_chat import KST
 from obsidian_agent.group_notes import _safe_label
+from obsidian_agent.project_identity import auto_save_enabled
 from obsidian_agent.project_registry import ProjectRegistry
 from obsidian_agent.record_io import checked, digest, encoded, guarded_atomic, recording_lock
 from obsidian_agent.shared_work import _project_name
@@ -22,10 +23,12 @@ def _time(stamp):
 
 def _body(report):
     chats = report['chats']
-    mode = '일괄 저장' if report['daily_mode'] else '즉시 저장'
-    enabled = '기록 중' if report['enabled'] else '기록 중지'
+    if auto_save_enabled(report):
+        mode = '기록 중 · ' + ('일괄 저장' if report['daily_mode'] else '즉시 저장')
+    else:
+        mode = '자동 저장 꺼짐' if report['enabled'] else '기록 중지'
     lines = ['# 저장 상태 · ' + _safe_label(report['project_name']), '',
-             f"**{_STATUS[report['status']]}** · {enabled} · {mode} · {_time(report['checked_at'])} KST", '']
+             f"**{_STATUS[report['status']]}** · {mode} · {_time(report['checked_at'])} KST", '']
     if report['integrity'] == 'error':
         lines.append('> [!warning] 원문 무결성 검사 실패')
         lines.append('> 수신 기록과 백업을 먼저 대조하세요. 일부 채팅이 표시되지 않을 수 있습니다.')
@@ -95,7 +98,8 @@ def _publish(vault, report):
     with recording_lock(vault):
         path = checked(vault, vault / '저장 상태' / (stem + '.md'))
         reg = registry.get(pid)
-        if reg['project_name'] != name or reg['enabled'] != report['enabled']:
+        if (reg['project_name'] != name or reg['enabled'] != report['enabled']
+                or auto_save_enabled(reg) != auto_save_enabled(report)):
             raise ValueError('Project registration changed. Refresh capture status')
         previous = path.read_bytes() if path.exists() else None
         memo = '\n\n## 내 메모\n\n'

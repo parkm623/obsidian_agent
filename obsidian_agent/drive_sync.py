@@ -16,8 +16,9 @@ from obsidian_agent.record_store import RecordStore
 from obsidian_agent.record_views import project_records
 from obsidian_agent.shared_work import project_lock
 from obsidian_agent.sync_apply import apply_settings, plan_settings
+from obsidian_agent.sync_pause import merge_active, pull_records
 from obsidian_agent.sync_records import export_records, fingerprint, plan_records, record_key
-from obsidian_agent.sync_settings import empty_settings, merge_settings, portable_settings
+from obsidian_agent.sync_settings import portable_settings
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -36,6 +37,10 @@ def _scope(project_ids):
 
 
 def _included(row, scope, policy):
+    return not row.get('drive_paused', False) and _selected(row, scope, policy)
+
+
+def _selected(row, scope, policy):
     pid = row['project_id']
     if scope != 'enrolled':
         return pid in scope
@@ -63,31 +68,34 @@ def _remember(known, records):
             raise ValueError('Conflicting synchronized recording')
 
 
-def _refresh(vault, path):
+def _refresh(vault, path, paused):
     if not path.exists():
         return []
     issues = []
-    for pid in read_json(path)['projects']:
+    pending = read_json(path)
+    for pid in pending['projects']:
+        if pid in paused:
+            continue
         result = project_records(vault, pid)
         RecordStore(vault, pid).rebuild_index()
         if result['conflicts']:
             issues.append(pid)
     if not issues:
-        path.unlink()
+        deferred = paused.intersection(pending['projects'])
+        if deferred:
+            atomic(path, encoded(dict(pending, projects=sorted(deferred))))
+        else:
+            path.unlink()
     return issues
 
 
-def _exchange(vault, drive, scope, roots):
+def _exchange(vault, drive, scope, roots, paused):
     folder = _identifier(drive.folder_id)
     state = _load(vault, folder, scope)
     original = digest(encoded(state))
     commits = state['commits']
     known = state['known']
-    base = commits[state['head']]['settings'] if state['head'] else empty_settings()
-    objects, incoming = sync_log.pull(drive, commits, scope)
-    heads, remote = sync_log.remote_settings(commits)
-    if any(record_key(item).split('/')[0] not in remote['projects'] for item in incoming):
-        raise ValueError('Incoming record outside synchronized registrations')
+    objects, heads, remote, incoming = pull_records(drive, state, paused)
     previous_keys = set(known)
     _remember(known, incoming)
     pending = _file(vault, 'rebuild.json')
@@ -102,6 +110,8 @@ def _exchange(vault, drive, scope, roots):
         if scope == 'enrolled' and policy and not policy['enabled']:
             raise ValueError('Drive enrollment is stopped')
         registrations = ProjectRegistry(vault).list()
+        if paused != {r['project_id'] for r in registrations if r.get('drive_paused', False)}:
+            raise ValueError('Drive selection changed during synchronization')
         local_ids = {r['project_id'] for r in registrations if _included(r, scope, policy)}
         if scope == 'enrolled' and not policy:
             # A crash may leave the new registry in place before its policy has been saved.
@@ -113,11 +123,13 @@ def _exchange(vault, drive, scope, roots):
         if any(not _included(r, scope, remote['drive']) for r in remote['projects'].values()):
             raise ValueError('Unexpected project outside the authorized sync scope')
         local = portable_settings(vault, local_ids)
-        merged = merge_settings(base, local, remote)
+        base, merged, publish = merge_active(vault, state, local, remote, paused)
         if not merged['projects']:
             if incoming:
                 raise ValueError('No projects for incoming recordings')
             return dict(status='empty', uploaded_records=0, downloaded_records=0)
+        if paused and isinstance(roots, dict):
+            roots = {pid: root for pid, root in roots.items() if pid not in paused}
         plan = plan_settings(vault, local, merged, roots, base=base)
         additions = plan_records(vault, merged['projects'], incoming, registrations=plan.registrations)
         active = [pid for pid in local_ids if merged['projects'][pid]['enabled']]
@@ -131,9 +143,9 @@ def _exchange(vault, drive, scope, roots):
         apply_settings(vault, plan, additions)
 
     # Keep unfinished projections recoverable if a process exits after appending receipts.
-    issues = _refresh(vault, pending)
-    changed = merged != remote or len(heads) != 1
-    new = sync_log.push(drive, objects, commits, scope, outgoing, merged if changed else None, heads)
+    issues = _refresh(vault, pending, paused)
+    changed = publish != remote or len(heads) != 1
+    new = sync_log.push(drive, objects, commits, scope, outgoing, publish if changed else None, heads)
     state['head'] = new if changed else heads[0]
     _remember(known, outgoing)
     checksum = digest(encoded(state))
@@ -145,11 +157,28 @@ def _exchange(vault, drive, scope, roots):
                 view_conflict_project_ids=issues, tracked_records=len(known))
 
 
-def sync_once(vault, drive, *, project_ids=None, project_roots=None):
-    """Synchronize one configured folder. Network errors never cause a local delete."""
+def _attempt(vault, connect, scope, roots, *, save_pending=False):
     vault = ProjectRegistry(vault).vault
     with project_lock(vault, '_drive_sync'):
-        return _exchange(vault, drive, _scope(project_ids), project_roots)
+        rows = ProjectRegistry(vault).list()
+        paused = {r['project_id'] for r in rows if r.get('drive_paused', False)}
+        if paused:
+            if scope == 'enrolled':
+                policy = load_policy(vault)
+                selected = {r['project_id'] for r in rows if _selected(r, scope, policy)}
+            else:
+                selected = set(scope)
+            # An empty new vault must still be able to discover its registrations.
+            if selected and selected <= paused:
+                return dict(status='disabled', reason='projects_paused', uploaded_records=0, downloaded_records=0)
+        if save_pending:
+            _save_pending(vault, scope)
+        return _exchange(vault, connect(), scope, roots, paused)
+
+
+def sync_once(vault, drive, *, project_ids=None, project_roots=None):
+    """Synchronize one configured folder. Network errors never cause a local delete."""
+    return _attempt(vault, lambda: drive, _scope(project_ids), project_roots)
 
 
 def sync_status(vault):
@@ -201,6 +230,11 @@ def _reason(exc):
     return 'validation_or_scope'
 
 
+def _has_pending(vault, pid):
+    pending = checked(vault, vault / '.obsidian_agent/daily-chat' / pid / 'pending')
+    return next(pending.glob('*.json'), None) is not None
+
+
 def _save_pending(vault, scope):
     from obsidian_agent.daily_chat import daily_enabled, flush
     if not daily_enabled(vault):
@@ -212,8 +246,7 @@ def _save_pending(vault, scope):
         if not row['enabled'] or not _included(row, scope, policy):
             continue
         pid = row['project_id']
-        pending = checked(vault, vault / '.obsidian_agent/daily-chat' / pid / 'pending')
-        if next(pending.glob('*.json'), None) is not None:
+        if _has_pending(vault, pid):
             flush(vault, pid)
 
 
@@ -225,20 +258,25 @@ def run_sync(settings, reason='manual'):
         vault = _configured_target(settings)
         if not vault.is_dir():
             raise ValueError('An existing local vault is required')
+        from obsidian_agent.project_note import process_project_note, refresh_if_clean
+        submission = process_project_note(vault, sync_settings=options)
+        if submission.get('submitted') or submission.get('status') == 'restart_required':
+            result = dict(status='blocked', reason=submission['status'], trigger=reason, checked_at=now())
+            atomic(_file(vault, 'status.json'), encoded(result))
+            return result
         folder = _identifier(options.get('folder_id'))
         scope = _scope(options.get('project_ids'))
     except (ValueError, OSError, TypeError):
         return dict(status='blocked', reason='configuration')
     try:
-        # Desktop turns are already durable. Leave unrelated code-hook queues to their own events.
-        if reason not in ('chat', 'desktop'):
-            _save_pending(vault, scope)
         connection = {'token_file': options['token_file']} if 'token_file' in options else {}
         if reason == 'chat':
             connection['timeout'] = 2
-        drive = sync_drive.connect(folder, **connection)
-        result = sync_once(vault, drive, project_ids=options.get('project_ids'),
-                           project_roots=options.get('project_roots'))
+        # Desktop turns are already durable. Leave unrelated code-hook queues to their own events.
+        result = _attempt(vault, lambda: sync_drive.connect(folder, **connection), scope,
+                          options.get('project_roots'), save_pending=reason not in ('chat', 'desktop'))
+        if result.get('settings_applied'):
+            refresh_if_clean(vault)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, OverflowError,
             sqlite3.Error, zlib.error) as exc:
         code = _reason(exc)
@@ -253,9 +291,20 @@ def run_sync(settings, reason='manual'):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('run', 'status'))
+    parser.add_argument('action', choices=('run', 'status', 'flush-local'))
+    parser.add_argument('--project-id')
     args = parser.parse_args(argv)
     settings = load_settings(_ROOT)
+    if args.action == 'flush-local':
+        from obsidian_agent.daily_chat import daily_enabled, flush
+        if not _valid_id(args.project_id):
+            parser.error('flush-local requires one project ID')
+        vault = _configured_target(settings)
+        if daily_enabled(vault) and _has_pending(vault, args.project_id):
+            flush(vault, args.project_id)
+        return 0
+    if args.project_id is not None:
+        parser.error('--project-id is only valid with flush-local')
     result = run_sync(settings) if args.action == 'run' else sync_status(settings.vault_path)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result['status'] in ('synced', 'empty', 'disabled', 'not_run') else 1

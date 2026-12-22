@@ -5,6 +5,7 @@ from pathlib import Path
 
 from obsidian_agent.conversation_access import read_source_page, source_snapshot, source_summary
 from obsidian_agent.display_numbers import assign_numbers
+from obsidian_agent.project_identity import auto_context_enabled
 from obsidian_agent.project_registry import ProjectRegistry
 from obsidian_agent.project_groups import ProjectGroups, chat_reference
 from obsidian_agent.record_io import digest, encoded
@@ -51,7 +52,7 @@ class GroupScope:
     projects: dict
     warnings: list = field(default_factory=list)
 
-    def sources(self, *, exclude_project_id=None):
+    def sources(self, *, exclude_project_id=None, automatic=False):
         for member in self.group['members']:
             pid = member['project_id']
             if pid == exclude_project_id:
@@ -60,6 +61,8 @@ class GroupScope:
             if not project or not project['enabled']:
                 status = 'project_stopped' if project else 'project_missing'
                 self.warnings.append(dict(project_id=pid, status=status))
+                continue
+            if automatic and not auto_context_enabled(project):
                 continue
             classification, chats, skipped = _sources(self.vault, member)
             self.warnings.extend(skipped)

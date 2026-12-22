@@ -2,7 +2,7 @@
 import uuid
 from pathlib import Path
 from obsidian_agent.record_io import atomic, checked, digest, encoded, now, read_json, recording_lock
-from obsidian_agent.shared_work import _project_name
+from obsidian_agent.shared_work import _project_name, project_lock
 
 
 class ProjectRegistry:
@@ -34,8 +34,16 @@ class ProjectRegistry:
         reg = self.get(project_id)
         return checked(self.vault, self.vault / 'projects' / _project_name(reg['project_name']))
 
+    def publication_lock(self):
+        """Serialize registry replacement with queue writes, never a whole view rebuild.
+
+        Registry writers already hold recording_lock. Never acquire it inside this lock.
+        """
+        return project_lock(self.vault, '_recording_registry')
+
     def _save(self, rows):
-        atomic(checked(self.vault, self.path), encoded({'schema': 1, 'projects': rows}))
+        with self.publication_lock():
+            atomic(checked(self.vault, self.path), encoded({'schema': 1, 'projects': rows}))
 
     def bind_relay_source(self, rows, project_id, sources):
         """Publish the validated selection under the caller's recording lock."""

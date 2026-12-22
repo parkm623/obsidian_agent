@@ -2,8 +2,8 @@
 import re
 
 from obsidian_agent.daily_chat import _state, policy_path
-from obsidian_agent.project_identity import resolve_project
-from obsidian_agent.record_io import atomic, digest, encoded, read_json
+from obsidian_agent.project_identity import auto_save_enabled, resolve_project
+from obsidian_agent.record_io import atomic, digest, encoded, read_json, recording_lock
 
 
 def is_desktop(key):
@@ -23,10 +23,14 @@ def issue(chat, source_project, context_key):
     key = 'cd12-' + digest(encoded([binding, context_key]))[:32]
     marker = _marker(store, key)
     expected = dict(schema=1, binding=binding)
-    if not marker.exists():
-        atomic(marker, encoded(expected))
-    elif read_json(marker) != expected:
-        raise ValueError('Claude Desktop session binding changed')
+    with recording_lock(store.vault):
+        registration = resolve_project(store.vault, 'claude', source_project=source_project, project_id=store.project_id)
+        if not registration or not auto_save_enabled(registration) or not policy_path(store.vault).is_file():
+            return None
+        if not marker.exists():
+            atomic(marker, encoded(expected))
+        elif read_json(marker) != expected:
+            raise ValueError('Claude Desktop session binding changed')
     return key
 
 
@@ -39,9 +43,9 @@ def require_session(store, key):
     source = read_json(policy_path(store.vault))['sources'].get(pid, {}).get('claude')
     if not marker.is_file():
         raise ValueError('Resolve with the same context conversation_key and source_project on this PC')
-    if (not source
-            or read_json(marker) != dict(schema=1, binding=digest(encoded([pid, 'claude', source])))
-            or not resolve_project(store.vault, 'claude', source_project=source, project_id=pid)):
+    registration = resolve_project(store.vault, 'claude', source_project=source, project_id=pid)
+    if (not source or not registration or not auto_save_enabled(registration)
+            or read_json(marker) != dict(schema=1, binding=digest(encoded([pid, 'claude', source])))):
         raise ValueError('Claude Desktop chat is no longer bound to this project')
 
 

@@ -6,7 +6,9 @@ from obsidian_agent.record_context import build_context
 from obsidian_agent.record_io import atomic, digest, encoded, now, read_json
 from obsidian_agent.record_store import RecordStore
 from obsidian_agent.record_views import project_records
-from obsidian_agent.project_identity import resolve_project, valid_service
+from obsidian_agent.project_identity import (
+    auto_context_enabled, auto_save_enabled, require_auto_save, resolve_project, valid_service,
+)
 from obsidian_agent.recording_policy import (
     POLICY_REVISION, daily_bootstrap, daily_instructions, fallback_instructions, guide_instructions, relay_instructions,
 )
@@ -57,37 +59,52 @@ class McpChat:
         self.config_path = self.store._path('mcp-chat.json')
 
     def instructions(self):
+        registration = self.store.registry.get(self.store.project_id)
+        if not auto_save_enabled(registration) or not auto_context_enabled(registration):
+            return self.guide()['instructions']
         return relay_instructions(self.store.project_id)
 
     def bootstrap_instructions(self):
         return fallback_instructions(self.store.project_id)
 
     def daily_instructions(self):
-        return daily_instructions(self.store.project_id)
+        registration = self.store.registry.get(self.store.project_id)
+        if auto_save_enabled(registration) and auto_context_enabled(registration):
+            return daily_instructions(self.store.project_id)
+        return self.guide()['instructions']
 
     def guide(self, capture_mode='mcp-chat'):
         if capture_mode not in ('mcp-chat', 'code-hooks'):
             raise ValueError('capture_mode must be mcp-chat or code-hooks')
         registration = self.store.registry.get(self.store.project_id)
-        configured = self.config_path.exists() and read_json(self.config_path).get('schema') == 1
+        save = auto_save_enabled(registration)
+        restore = auto_context_enabled(registration)
+        configured = save and self.config_path.exists() and read_json(self.config_path).get('schema') == 1
         enabled = registration['enabled']
-        state = 'stopped' if not enabled else ('active' if configured or capture_mode == 'code-hooks' else 'not_configured')
         from obsidian_agent.daily_chat import daily_enabled, policy_path
         daily = daily_enabled(self.store.vault)
-        instructions = guide_instructions(self.store.project_id, state, capture_mode, daily)
+        if not enabled:
+            state = 'stopped'
+        elif not save:
+            state = 'auto_save_disabled'
+        else:
+            state = 'active' if configured or capture_mode == 'code-hooks' else 'not_configured'
+        instructions = guide_instructions(self.store.project_id, state, capture_mode, daily, auto_context=restore)
         sources = {}
         if enabled:
             sources = (read_json(policy_path(self.store.vault))['sources'].get(self.store.project_id, {})
                        if daily else registration.get('relay_sources', {}))
         bootstraps = {}
-        if daily and capture_mode == 'mcp-chat':
+        if daily and capture_mode == 'mcp-chat' and (save or restore):
             for service, source in sources.items():
+                if not restore and (service != 'claude' or state != 'active'):
+                    continue
                 if resolve_project(self.store.vault, service, source_project=source, project_id=self.store.project_id):
                     line = daily_bootstrap(service, source)
                     if line:
                         bootstraps[service] = line
         return dict(project_id=self.store.project_id, project_name=registration['project_name'], selected_sources=sources,
-                    project_bootstraps=bootstraps,
+                    project_bootstraps=bootstraps, auto_save=save, auto_context=restore,
                     per_turn_services=['claude'] if state == 'active' and 'claude' in bootstraps else [],
                     capture_mode=capture_mode, state=state, recording_ready=state == 'active',
                     relay_required=state == 'active' and capture_mode == 'mcp-chat' and not daily,
@@ -109,9 +126,9 @@ class McpChat:
                     project_instructions_applied=False, complete_transcript_verified=False)
 
     def _ready(self):
-        if (not self.config_path.exists() or read_json(self.config_path).get('schema') != 1
-                or not self.store.registry.get(self.store.project_id)['enabled']):
-            raise ValueError('MCP chat is not configured or project recording is stopped')
+        require_auto_save(self.store)
+        if not self.config_path.exists() or read_json(self.config_path).get('schema') != 1:
+            raise ValueError('MCP chat is not configured')
 
     def _previous(self, conversation, message_id, rows=None):
         for row in reversed(self.store.list() if rows is None else rows):
@@ -167,7 +184,11 @@ class McpChat:
         if old:
             message['supersedes_record_id'] = old['record_id']
         coverage = COVERAGE + (['prepared_reply_not_observed_output'] if phase == 'PreparedReply' else [])
-        check = (lambda: desktop_relay.require_session(self.store, conversation)) if desktop else None
+        def check():
+            if desktop:
+                desktop_relay.require_session(self.store, conversation)
+            else:
+                require_auto_save(self.store)
         row = self.store.append(raw, dict(kind='model_relay', client=CLIENT, session_id=conversation,
             event_name=phase, event_id=mid + ':' + phase, messages=[message], coverage=coverage, **inherited),
             check_scope=check)
@@ -238,8 +259,11 @@ class McpChat:
             return dict(receipt, saved=True, notes_updated=notes, previous_reply=previous,
                         coverage=COVERAGE, content_status='present', warnings=[], desktop_relay=True)
         try:
-            context = build_context(self.store.vault, self.store.project_id, query=user_text,
-                                    exclude_record_id=receipt['record_id'])
+            if auto_context_enabled(self.store.registry.get(self.store.project_id)):
+                context = build_context(self.store.vault, self.store.project_id, query=user_text,
+                                        exclude_record_id=receipt['record_id'])
+            else:
+                context = dict(text='', warnings=['auto_context_disabled'])
         except (OSError, ValueError):
             context = dict(text='', warnings=['context_read_failed'])
         return dict(receipt, saved=True, notes_updated=notes, previous_reply=previous,
@@ -275,7 +299,7 @@ class McpChat:
     def status(self):
         rows = [r for r in self.store.list() if r['source']['client'] == CLIENT]
         return dict(configured=self.config_path.exists(),
-                    enabled=self.config_path.exists() and self.store.registry.get(self.store.project_id)['enabled'],
+                    enabled=self.config_path.exists() and auto_save_enabled(self.store.registry.get(self.store.project_id)),
                     received_records=len(rows), last_received_at=rows[-1]['received_at'] if rows else None,
                     project_instructions_applied=None, automatic_invocation_guaranteed=False,
                     complete_transcript_verified=False, coverage=COVERAGE)
