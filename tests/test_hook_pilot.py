@@ -65,6 +65,16 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(output, {})
         self.assertFalse((self.vault / 'projects/obsidian-agent-pilot/.obsidian_agent').exists())
 
+    def test_legacy_hook_does_not_capture_a_separate_nested_repository(self):
+        child = self.repo / 'unregistered'
+        (child / '.git').mkdir(parents=True)
+        subdir = child / 'src'
+        subdir.mkdir()
+        for client in ('codex', 'claude'):
+            result, _ = self.event('UserPromptSubmit', client=client, cwd=str(subdir), prompt='private')
+            self.assertEqual(result, {})
+        self.assertFalse((self.vault / 'projects/obsidian-agent-pilot/.obsidian_agent').exists())
+
     def test_start_loads_compact_context_not_history_and_never_opens_transcript(self):
         original = Path.open
         def checked(path, *args, **kwargs):

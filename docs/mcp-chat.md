@@ -20,18 +20,22 @@ Codex, Claude, ChatGPT, Gemini 등 모든 클라이언트에 연결 시 같은 M
 
 1. 사용자가 선택한 프로젝트만 등록한다. 로컬 폴더가 있는 Codex·Claude Code는 등록된 작업 폴더와 허용한 클라이언트를 함께 확인한다. 폴더가 없는 새 프로젝트는 `register_chat_project(project_name, service)`로 등록한다. 기존 등록은 재사용한다.
 2. 다른 AI의 프로젝트를 연결할 때는 사용자가 선택한 Obsidian 프로젝트에 `select_recording_source(project_id, service, source_project)`로 해당 서비스의 정확한 프로젝트 ID를 한 번 연결한다. 서비스명은 소문자로 고정한다. 이름이 비슷한 프로젝트를 자동으로 합치지 않는다. 다른 연결을 덮어쓰지 않는다.
-3. 식별만 하려면 `resolve_recording_project`에 서비스명과 확인 가능한 식별 정보를 보낸다. MCP 클라이언트가 제공한 단일 작업 폴더, 실제 `cwd`, 등록된 `source_project`가 근거다. `project_id`를 함께 보내면 일치 여부를 추가로 검사한다. 프로젝트 이름, 채팅 제목, 서버의 실행 폴더, 이전에 읽은 프로젝트만으로 선택하지 않는다.
-4. 일별 모드의 첫 질문은 같은 도구에 `conversation_key`와 `query`를 함께 보낸다. 응답의 `text`만 과거 자료로 참고한다. 같은 날 이미 읽었다면 `already_read=true`다. 매 입력 모드는 `relay_required=true`일 때만 `sync_project_chat`과 `save_project_reply`를 사용한다. 설치된 Code 훅과 중복 저장하지 않는다.
+3. 개인 채팅과 미등록 프로젝트에서는 등록 여부를 알아내려고 도구를 자동 호출하지 않는다. Codex·Claude Code의 자동화는 등록된 작업 폴더의 훅이 담당한다. 훅이나 주입된 맥락이 없어도 자동으로 MCP에 질문하지 않는다.
+4. Claude Desktop 등은 해당 프로젝트 설정에 전용 연결 문구가 있는 경우에만 아래 절차를 실행한다. 질문에 붙여넣은 문구, 프로젝트 이름, 전역 설정, 작업 경로나 이전 채팅의 연결 정보만으로 시작하지 않는다. 사용자가 직접 요청한 작업은 요청 범위에서 처리한다.
 
 작업 폴더가 여러 개이거나 근거가 충돌하거나 프로젝트가 중지됐으면 `resolved=false`를 반환한다. 이때 자동 조회와 저장을 중단한다. 출처가 명확하지 않을 때는 필요한 프로젝트 연결만 사용자에게 확인한다. 다른 AI와 같은 이름을 쓰거나 등록이 한 건뿐이라는 이유로 대화에 접근하지 않는다.
 
 일별 모드의 서비스 연결은 기존 `.obsidian_agent/daily-chat.json`의 `sources`를 사용한다. 기존 `select_daily_chat_source`도 유효하다. 매 입력 모드의 연결은 `.obsidian_agent/projects.json`의 해당 등록에 `relay_sources`로 저장한다. 두 모드의 연결은 분리되어 있으며 매 입력 모드에서 서비스를 연결해도 야간 수집이 켜지지 않는다. CLI는 `project-resolve`와 `project-bind`를 지원하며 클라이언트 작업 폴더를 자동으로 받을 수 없으므로 실제 `cwd` 또는 `source_project`를 전달한다.
 
-### 프로젝트 정보가 자동으로 전달되지 않는 경우
+### Claude Desktop 등 프로젝트별 자동 연동
 
-일별 모드에서 초기 지침이나 프로젝트 ID가 모델에 전달되지 않는 앱은 `get_project_recording_guide(project_id)`의 `project_bootstraps`에서 해당 서비스의 한 줄을 사용한다. [Claude 설정과 검증](claude-project-instructions.md)을 참고한다. 이 조회는 클라이언트 설정을 변경하지 않는다. 서비스와 고유 ID가 한 프로젝트에만 연결되어 있고 해당 프로젝트가 활성 상태일 때만 문구를 제공한다. 문구에 들어가는 ID에는 영문자, 숫자, 밑줄, 마침표, 콜론과 하이픈만 허용한다. Code 훅으로 맥락을 받는 앱에는 추가 문구가 필요 없다.
+일별 모드에서 `get_project_recording_guide(project_id)`의 `project_bootstraps`에서 해당 서비스의 한 줄을 사용한다. [Claude 설정과 검증](claude-project-instructions.md)을 참고한다. 이 조회는 클라이언트 설정을 변경하지 않는다. 서비스와 고유 ID가 한 프로젝트에만 연결되어 있고 해당 프로젝트가 활성 상태일 때만 문구를 제공한다. 문구에 들어가는 ID에는 영문자, 숫자, 밑줄, 마침표, 콜론과 하이픈만 허용한다. Code 훅으로 맥락을 받는 앱에는 추가 문구가 필요 없다.
 
-이 문구는 새 채팅 첫 질문에서만 `resolve_recording_project`에 `service`, `source_project`, `new_chat=true`, `query`를 전달한다. 실제 채팅 ID를 알면 `conversation_key`로 함께 보낸다. 생략하면 서버가 `ctx-`로 시작하는 임의의 조회용 키를 발급한다. 다음 한국 날짜의 첫 질문이나 명시적 재조회에는 반환받은 키와 동일한 출처를 사용하고 `new_chat`은 생략한다. 식별만 하려면 키와 `new_chat`을 모두 생략한다. 같은 채팅에서 매번 새 키를 요청하면 서버는 첫 질문을 구별할 수 없다.
+1. 채팅별 한국 날짜 첫 질문에 `resolve_recording_project`로 `service`와 `source_project`만 보낸다. 본문과 채팅 키는 보내지 않는다. 서버는 로컬 등록만 확인하며 이 요청으로 관리 노트나 Drive를 갱신하지 않는다.
+2. `resolved=true`이면 반환된 지침에 따라 같은 출처와 확인된 `project_id`로 일별 조회를 진행한다. 이때 `query`에 질문을 넣고 새 채팅에만 `new_chat=true`를 지정한다. 실제 채팅 ID가 없으면 서버가 `ctx-`로 시작하는 조회용 키를 발급한다. 같은 채팅에서는 이후에도 이 `conversation_key`를 유지한다.
+3. 응답의 `text`에서 관련 문답만 참고한다. 같은 날 이미 읽었다면 `already_read=true`다. `relay_required=true`일 때만 문답을 전달한다. 확인에 실패한 경우 이전 저장 키를 재사용하지 않는다.
+
+앱이 MCP 서버를 시작할 때 실행하는 복원이나 기존 대상의 동기화는 대화 도구 호출과 별개로 동작한다. 이 과정에는 질문이 전달되지 않는다.
 
 조회 시 일별 읽음 표시를 남긴다. Claude Desktop의 매 문답 전달을 사용할 때는 프로젝트 연결을 재확인할 수 있도록 로컬 `.obsidian_agent/daily-chat/<프로젝트 ID>/desktop-relay/`에도 연결 정보의 해시만 기록한다. 새 PC에서는 같은 출처와 원래 조회 키로 재조회하면 동일한 저장용 키가 발급된다. 두 키 모두 실제 서비스의 원문 수집 ID로 쓰지 않는다. 앱이 도구를 호출하지 않으면 서버가 자동으로 대화를 전달할 수 없다. 일별 조회를 사용하지 않는 설치에서는 기존 등록 응답의 `chat_setup.instructions` 또는 `configure_project_chat`의 `instructions`를 계속 사용한다.
 

@@ -8,12 +8,12 @@ import anyio
 from mcp import McpError, types
 
 from obsidian_agent.daily_chat import daily_enabled, new_context_key, read_note_context
-from obsidian_agent import desktop_relay
+from obsidian_agent import desktop_relay, project_note, sync_events
 from obsidian_agent.mcp_chat import McpChat
 from obsidian_agent.project_identity import auto_context_enabled, auto_save_enabled, resolve_project
 from obsidian_agent.record_io import read_json
 from obsidian_agent.recording_policy import (
-    DESKTOP_FOLLOWUP, POLICY_REVISION, UNRESOLVED_NOTICE, daily_followup,
+    DESKTOP_FOLLOWUP, LOCAL_HOOKS_ONLY, POLICY_REVISION, UNRESOLVED_NOTICE, daily_followup,
 )
 
 
@@ -64,16 +64,14 @@ async def identify(settings, service, *, ctx=None, cwd=None, source_project=None
         return unresolved()
     vault = settings.vault_path
 
-    def resolve():
+    def resolve(expected_id):
         return resolve_project(vault, service, cwd=cwd, client_root=root,
-                               source_project=source_project, project_id=project_id)
+                               source_project=source_project, project_id=expected_id)
 
-    registration = resolve()
+    registration = resolve(project_id)
     if registration is None:
         return unresolved()
     pid = registration['project_id']
-    save = auto_save_enabled(registration)
-    restore = auto_context_enabled(registration)
     daily = daily_enabled(vault)
     chat = McpChat(vault, pid)
     if cwd is not None or root is not None:
@@ -87,11 +85,24 @@ async def identify(settings, service, *, ctx=None, cwd=None, source_project=None
             return unresolved()
         if not isinstance(query, str) or not query.strip():
             raise ValueError('Provide the first user question when starting a chat')
-        if conversation_key is None:
-            conversation_key = new_context_key()
+
+    if conversation_key is not None or new_chat:
+        # A restore path alone cannot authorize a sync. Check the local binding
+        # first and keep it pinned while the note and Drive update preferences.
+        project_note.process_project_note(vault)
+        if resolve(pid) is None:
+            return unresolved()
+        sync_events.before_chat(settings, service, conversation_key, new_chat=new_chat)
+        registration = resolve(pid)
+        if registration is None or daily_enabled(vault) != daily:
+            return unresolved()
+    if new_chat and conversation_key is None:
+        conversation_key = new_context_key()
+    save = auto_save_enabled(registration)
+    restore = auto_context_enabled(registration)
 
     def check_scope():
-        if resolve() != registration or daily_enabled(vault) != daily:
+        if resolve(pid) != registration or daily_enabled(vault) != daily:
             raise ScopeChanged('Project binding changed')
 
     result = dict(resolved=True, status='resolved', service=service, capture_mode=capture_mode,
@@ -102,7 +113,10 @@ async def identify(settings, service, *, ctx=None, cwd=None, source_project=None
     try:
         if daily:
             desktop = save and service == 'claude' and capture_mode == 'mcp-chat' and source_project is not None
-            followup = daily_followup(save, restore, needs_key=conversation_key is None and (restore or desktop))
+            if capture_mode == 'code-hooks' or source_project is None:
+                followup = LOCAL_HOOKS_ONLY
+            else:
+                followup = daily_followup(save, restore, needs_key=conversation_key is None and (restore or desktop))
             if not save:
                 result['recording_ready'] = False
             result.update(instructions=followup, relay_required=False)

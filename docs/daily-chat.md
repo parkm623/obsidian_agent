@@ -14,9 +14,9 @@
 
 ## MCP 전용 Chat
 
-모든 AI가 서버의 [공통 지침과 식별 규칙](mcp-chat.md#프로젝트-자동-식별)을 따른다. 현재 클라이언트의 서비스명과 작업 폴더 또는 해당 서비스의 프로젝트 ID로 `resolve_recording_project`를 호출한다. 식별만 할 때는 `conversation_key`와 `new_chat`을 모두 생략한다. 첫 질문을 조회할 때는 같은 도구에 이 채팅의 고정 `conversation_key`와 `query`를 함께 전달한다. Code 훅에서 이미 맥락을 주입했다면 추가로 호출하지 않는다.
+모든 AI가 서버의 [공통 지침과 식별 규칙](mcp-chat.md#프로젝트-자동-식별)을 따른다. 개인 채팅과 미등록 프로젝트에서는 등록 확인을 포함하여 자동 호출을 생략한다. Codex와 Claude Code의 훅이 맥락을 반환하지 않아도 MCP로 자동 재시도하지 않는다.
 
-Claude Desktop처럼 프로젝트 정보를 제공하지 않는 앱에서는 [프로젝트에 한 줄 설정하기](claude-project-instructions.md)를 참고한다. 등록된 서비스와 프로젝트 ID를 사용해 첫 질문에서 `new_chat=true`로 시작하면 실제 채팅 ID가 없을 때 서버가 조회용 키를 발급한다. 같은 채팅은 이후에도 이 키를 유지한다. 새 채팅마다 발급된 키가 달라 같은 날 같은 질문을 해도 이전 채팅의 읽음 표시가 적용되지 않는다. 이 키를 원문 수집용 `chat_id`로 사용할 수 없다.
+[프로젝트 전용 지침](claude-project-instructions.md)이 있는 Claude Desktop 등에서는 채팅별 한국 날짜 첫 질문에 `resolve_recording_project`로 서비스명과 프로젝트 ID만 확인한다. `resolved=true`이고 일별 조회가 필요할 때만 동일한 출처와 확인한 `project_id`에 `query`를 추가한다. 새 채팅은 `new_chat=true`로 시작한다. 실제 채팅 ID가 없으면 서버가 조회용 키를 발급한다. 같은 채팅에는 이후에도 이 `conversation_key`를 유지한다. 이 키를 원문 수집용 `chat_id`로 사용할 수 없다.
 
 이전에 설정한 Obsidian ID를 사용하는 `read_daily_chat_context`와 CLI `daily-context`도 유지한다. 특정 노트를 지정할 때는 `conversation_id`를 사용한다. 새 경로와 기존 경로는 같은 서비스·채팅 키의 읽음 표시를 공유한다. 일반 후속 질문에서는 호출을 생략하고 사용자가 명시적으로 다시 읽어 달라고 하면 `force=true`를 쓴다. 읽음 표시에 질문과 검색 결과는 저장하지 않는다.
 

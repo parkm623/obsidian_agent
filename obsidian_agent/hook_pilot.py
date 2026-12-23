@@ -93,6 +93,9 @@ class PilotAdapter:
             return None
         if not repo.is_dir() or not cwd.is_dir():
             raise ValueError('Existing project cwd required')
+        from obsidian_agent.project_identity import within_workspace
+        if not within_workspace(repo, cwd):
+            return None
         vault = _absolute(self.settings.get('vault_root'), 'vault_root')
         project = _project_name(self.settings.get('project_name'))
         area = _no_alias(vault / 'projects' / project)

@@ -1,6 +1,7 @@
 """All providers share an exact, opt-in identity and a single context policy."""
 import asyncio
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from obsidian_agent.daily_chat import policy_path, select_source
 from obsidian_agent.record_hooks import RecordHookAdapter
@@ -25,6 +26,8 @@ class ProjectIdentityTests(RecordCase):
         return asyncio.run(self.server.resolve_recording_project(service=service, **kwargs))
 
     def test_identify_only_is_read_only_for_every_ai(self):
+        process = self.enterContext(patch('obsidian_agent.project_note.process_project_note'))
+        before_chat = self.enterContext(patch('obsidian_agent.sync_events.before_chat'))
         before = {p: p.read_bytes() for p in self.vault.rglob('*') if p.is_file()}
         for service in ('codex', 'claude', 'chatgpt', 'gemini', 'other-ai'):
             result = self.lookup(service, source_project='workspace-1')
@@ -35,6 +38,93 @@ class ProjectIdentityTests(RecordCase):
             self.assertNotIn('workspace-2', str(result))
             self.assertNotIn(str(self.repo), str(result))
         self.assertEqual(before, {p: p.read_bytes() for p in self.vault.rglob('*') if p.is_file()})
+        process.assert_not_called()
+        before_chat.assert_not_called()
+
+    def test_local_identity_never_requests_prompt_relay_as_a_hook_fallback(self):
+        for service in ('codex', 'claude'):
+            for mode in ('code-hooks', 'mcp-chat'):
+                with self.subTest(service=service, capture_mode=mode):
+                    result = self.lookup(service, cwd=str(self.repo), capture_mode=mode)
+                    self.assertTrue(result['resolved'])
+                    self.assertFalse(result['relay_required'])
+                    self.assertNotIn('query', result['instructions'])
+                    self.assertNotIn('new_chat=true', result['instructions'])
+
+    def test_unregistered_personal_and_stopped_chats_have_no_side_effects(self):
+        process = self.enterContext(patch('obsidian_agent.project_note.process_project_note'))
+        before_chat = self.enterContext(patch('obsidian_agent.sync_events.before_chat'))
+        read = self.enterContext(patch('obsidian_agent.project_session.read_note_context'))
+        relay = self.enterContext(patch('obsidian_agent.desktop_relay.issue'))
+        for service in ('codex', 'claude'):
+            for evidence in ({}, dict(cwd=str(self.root)), dict(project_id=self.pid),
+                             dict(source_project='missing'), dict(cwd=str(self.repo), source_project='workspace-2')):
+                with self.subTest(service=service, evidence=evidence):
+                    result = self.lookup(service, conversation_key='personal', query='private question', **evidence)
+                    self.assertFalse(result['resolved'])
+                    self.assertNotIn('private question', str(result))
+        self.assertFalse(self.lookup(source_project='missing', new_chat=True, query='private question')['resolved'])
+        self.registry.set_enabled(self.pid, False, self.reg['revision'])
+        self.assertFalse(self.lookup('codex', cwd=str(self.repo), conversation_key='personal')['resolved'])
+        self.assertFalse(self.lookup(source_project='workspace-1', new_chat=True, query='private question')['resolved'])
+        for action in (process, before_chat, read, relay):
+            action.assert_not_called()
+
+    def test_manual_daily_read_rejects_unknown_stopped_and_ambiguous_ids_before_sync(self):
+        process = self.enterContext(patch('obsidian_agent.project_note.process_project_note'))
+        before_chat = self.enterContext(patch('obsidian_agent.sync_events.before_chat'))
+        self.registry.set_enabled(self.pid, False, self.reg['revision'])
+        rows = self.registry.list()
+        self.registry._save([*rows, dict(rows[1])])
+        for pid in ('missing', self.pid, self.other):
+            with self.subTest(pid=pid), self.assertRaises(ValueError):
+                self.server.read_daily_chat_context(pid, 'personal', 'codex', query='private question')
+        process.assert_not_called()
+        before_chat.assert_not_called()
+
+    def test_client_root_evidence_is_read_once_before_chat_side_effects(self):
+        process = self.enterContext(patch('obsidian_agent.project_note.process_project_note'))
+        before_chat = self.enterContext(patch('obsidian_agent.sync_events.before_chat'))
+        for paths in ([], [self.root], [self.repo, self.root], [self.repo]):
+            with self.subTest(paths=paths):
+                roots = [SimpleNamespace(uri=p.as_uri()) for p in paths]
+                fetch = AsyncMock(return_value=SimpleNamespace(roots=roots))
+                session = SimpleNamespace(check_client_capability=lambda capability: True, list_roots=fetch)
+                result = self.lookup('codex', ctx=SimpleNamespace(session=session),
+                                     conversation_key='fresh', query='hello')
+                fetch.assert_awaited_once()
+                self.assertEqual(result['resolved'], paths == [self.repo])
+                if not result['resolved']:
+                    process.assert_not_called()
+                    before_chat.assert_not_called()
+                else:
+                    self.assertIn('hello', result['text'])
+                    process.assert_called_once_with(self.vault)
+                    before_chat.assert_called_once_with(self.server.SETTINGS, 'codex', 'fresh', new_chat=False)
+
+    def test_binding_cannot_switch_projects_during_note_processing_or_sync(self):
+        path = policy_path(self.vault)
+        original = path.read_bytes()
+
+        def switch(*args, **kwargs):
+            policy = read_json(path)
+            policy['sources'][self.other]['claude'] = policy['sources'][self.pid].pop('claude')
+            atomic(path, encoded(policy))
+
+        for during in ('note', 'sync'):
+            atomic(path, original)
+            with (
+                self.subTest(during=during),
+                patch('obsidian_agent.project_note.process_project_note') as note,
+                patch('obsidian_agent.sync_events.before_chat') as sync,
+                patch('obsidian_agent.project_session.read_note_context') as read,
+            ):
+                (note if during == 'note' else sync).side_effect = switch
+                result = self.lookup(source_project='workspace-1', new_chat=True, query='private question')
+                self.assertFalse(result['resolved'])
+                self.assertNotIn('conversation_key', result)
+                self.assertEqual(sync.call_count, int(during == 'sync'))
+                read.assert_not_called()
 
     def test_both_code_hooks_and_mcp_identify_same_folder_and_subfolder(self):
         child = self.repo / 'src'
@@ -101,6 +191,8 @@ class ProjectIdentityTests(RecordCase):
         self.assertEqual(len(self.store.verified_rows()), 1)
 
     def test_daily_bootstrap_is_only_for_exact_selected_sources_and_has_no_policy_copy(self):
+        import ast
+
         before = {p: p.read_bytes() for p in self.vault.rglob('*') if p.is_file()}
         guide = self.server.get_project_recording_guide(self.pid)
         entries = guide['project_bootstraps']
@@ -110,8 +202,19 @@ class ProjectIdentityTests(RecordCase):
                 self.assertIn('resolve_recording_project', line)
                 self.assertIn(f'service="{service}"', line)
                 self.assertIn('source_project="workspace-1"', line)
-                self.assertIn('new_chat=true', line)
-                self.assertIn('query=', line)
+                # Exercise the actual invocation in the project setting. It must work
+                # before the client has access to a question, session ID or chat URL.
+                start = line.index('resolve_recording_project(')
+                invocation = line[start:line.index(')', start)+1]
+                self.assertNotIn('query=', invocation)
+                call = ast.parse(invocation, mode='eval').body
+                self.assertFalse(call.args)
+                identity = {kw.arg: ast.literal_eval(kw.value) for kw in call.keywords}
+                self.assertEqual(identity, dict(service=service, source_project='workspace-1'))
+                verified = self.lookup(**identity)
+                self.assertTrue(verified['resolved'])
+                self.assertEqual(verified['project_id'], self.pid)
+                self.assertFalse({'text', 'conversation_key', 'relay_key'} & verified.keys())
                 self.assertNotIn(self.pid, line)
                 self.assertNotIn('workspace-2', line)
                 self.assertNotIn('read_daily_chat_context', line)
@@ -173,6 +276,8 @@ class ProjectIdentityTests(RecordCase):
         self.assertFalse(self.lookup(new_chat=True, query='hello', **source)['resolved'])
 
     def test_start_flag_requires_explicit_boolean_and_bound_daily_client(self):
+        process = self.enterContext(patch('obsidian_agent.project_note.process_project_note'))
+        before_chat = self.enterContext(patch('obsidian_agent.sync_events.before_chat'))
         args = dict(source_project='workspace-1', query='hello')
         with self.assertRaises(ValueError):
             self.lookup(**args, new_chat='false')
@@ -182,6 +287,8 @@ class ProjectIdentityTests(RecordCase):
         self.server.select_recording_source(self.pid, 'claude', 'workspace-1')
         self.assertFalse(self.lookup(**args, new_chat=True)['resolved'])
         self.assertFalse((self.vault / '.obsidian_agent/daily-chat').exists())
+        process.assert_not_called()
+        before_chat.assert_not_called()
 
     def test_read_key_is_not_a_source_chat_id_even_for_other_ai_services(self):
         args = dict(service='other-ai', source_project='workspace-1')

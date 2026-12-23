@@ -20,10 +20,15 @@ class RecordHookAdapter:
         event = payload.get('hook_event_name')
         if event not in ('SessionStart', 'UserPromptSubmit', 'Stop') or payload.get('stop_hook_active') is True:
             return {}
+        cwd = payload.get('cwd', '')
+        bound = self.registry.resolve(cwd, client)
+        if bound is None:
+            return {}
+        # Apply submitted checkboxes before capture, but never redirect this event to a new binding.
         from obsidian_agent.project_note import process_project_note
         process_project_note(self.registry.vault)
-        reg = self.registry.resolve(payload.get('cwd', ''), client)
-        if reg is None:
+        reg = self.registry.resolve(cwd, client)
+        if reg is None or reg['project_id'] != bound['project_id']:
             return {}
         save = auto_save_enabled(reg)
         restore = auto_context_enabled(reg)

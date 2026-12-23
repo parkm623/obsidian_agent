@@ -88,7 +88,7 @@ class EventTests(SyncCase):
         self.connect.assert_called_once()
         self.assertEqual(self.cloud.lists, 1)
 
-    def test_first_chat_per_day_pulls_before_identifying_then_reuses_local_state(self):
+    def test_only_registered_first_chat_pulls_after_startup_then_reuses_local_state(self):
         self.record(self.a, 'one')
         self.sync(self.a)
         with self.config.open('a') as f:
@@ -97,7 +97,13 @@ class EventTests(SyncCase):
         def identify(key):
             return asyncio.run(server.resolve_recording_project('codex', cwd=str(self.code_b),
                                conversation_key=key,capture_mode='code-hooks'))
+        # A configured restore path is not itself a registered workspace.
+        self.assertFalse(identify('thread-one')['resolved'])
+        self.connect.assert_not_called()
+        self.assertEqual(run_sync(server.SETTINGS, 'startup')['downloaded_records'], 1)
+        self.connect.reset_mock()
         self.assertTrue(identify('thread-one')['resolved'])
+        self.connect.assert_called_once()
         calls = self.cloud.lists
         identify('thread-one')
         self.assertEqual(self.cloud.lists,calls)

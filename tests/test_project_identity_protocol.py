@@ -141,7 +141,15 @@ class IdentityProtocolTests(RecordCase):
             *streams, read_timeout_seconds=timedelta(seconds=20)
         ) as client:
             await client.initialize()
-            start = await self.call(client, service='claude', source_project='desktop-project',
+            identity = dict(service='claude', source_project='desktop-project')
+            self.assert_unresolved(await self.call(client, service='claude', source_project='unregistered'))
+            confirmed = await self.call(client, **identity)
+            self.assertTrue(confirmed['resolved'])
+            self.assertEqual(confirmed['project_id'], self.pid)
+            self.assertFalse(confirmed['relay_required'])
+            self.assertFalse({'relay_key', 'conversation_key', 'text'} & confirmed.keys())
+            self.assertFalse((self.vault / '.obsidian_agent/daily-chat').exists())
+            start = await self.call(client, **identity, project_id=confirmed['project_id'],
                                     new_chat=True, query=turns[0][0])
             self.assertTrue(start['relay_required'])
             self.assertTrue(start['conversation_key'].startswith('ctx-'))

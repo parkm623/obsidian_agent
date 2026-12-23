@@ -96,7 +96,7 @@ def register_recording_project(project_root: str, project_name: str, clients: li
 
     Personal profiles retain their existing schedule. Public profiles archive on eligible
     daily activity after sync. Check get_drive_sync_status for backup.status and upload counts.
-    Code hooks are opt-in. Do not require a second backup request.
+    Code hooks are opt-in and required for automatic context and capture in local workspaces.
     Without a local folder use register_chat_project(project_name, service).
     """
     reg = service.register(project_root, project_name, clients)
@@ -131,7 +131,7 @@ def register_chat_project(project_name: str, service: str = 'claude') -> dict:
                 chat_setup=McpChat(VAULT_PATH, reg['project_id']).configure(),
                 client_setup={'installed_clients': [], 'verified_clients': []},
                 historical_conversations_imported=False,
-                next_step='Use resolve_recording_project after explicit source selection. Only use the optional bootstrap if needed.')
+                next_step='After explicit source selection, use the matching project_bootstraps line in that project for daily automation.')
 
 
 @mcp.tool()
@@ -182,7 +182,7 @@ def get_project_recording_guide(project_id: str, capture_mode: str = 'mcp-chat')
     """Read current project-scoped recording instructions before each relay turn; never registers/enables a project.
 
     Keep existing chat/turn keys across reads. capture_mode is mcp-chat or code-hooks; hooks must not duplicate relay.
-    For daily clients missing project metadata, project_bootstraps contains a single startup line per
+    For daily chat automation, project_bootstraps contains a single identity-only startup line per
     verified service. Use only the matching line in that exact native project. Nothing is installed.
     A stopped/unconfigured result is not permission to record. This reads instructions, not conversation content.
     """
@@ -195,7 +195,7 @@ def sync_project_chat(project_id: str, conversation_key: str, turn_key: str, use
                       previous_turn_key: str | None = None, previous_assistant_text: str | None = None,
                       conversation_title: str | None = None, conversation_url: str | None = None,
                       service: str | None = None) -> dict:
-    """At each input: save visible user text and read latest context. Optional previous visible reply corrects drafts.
+    """Only for a confirmed project with relay_required=true. Save visible user text and read latest context.
 
     For daily Claude Desktop use the resolved relay_key as conversation_key and service="claude" on every input.
     Otherwise use a fresh unique conversation_key per chat. Keep turn_key stable per input/retry. Never invent IDs.
@@ -231,9 +231,14 @@ def update_claude_chat_title(project_id: str, record_id: str, conversation_url: 
 def read_daily_chat_context(project_id: str, conversation_key: str, service: str,
                             conversation_url: str | None = None, conversation_id: str | None = None,
                             force: bool = False, query: str = '') -> dict:
-    """Pass the first prompt as query once per Korean date. Read this project and only direct external
-    selections from its default group. An explicit conversation_id reads just its linked note."""
+    """Explicit read in a selected project only. Never use this to detect a project or as a hook fallback.
+    Read this project and only direct external selections from its default group.
+    An explicit conversation_id reads just its linked note."""
     from obsidian_agent.daily_chat import read_note_context
+    from obsidian_agent.project_registry import ProjectRegistry
+    matches = [row for row in ProjectRegistry(VAULT_PATH).list() if row['project_id'] == project_id]
+    if len(matches) != 1 or matches[0].get('enabled') is not True:
+        raise ValueError('A single active recording project is required')
     project_note.process_project_note(VAULT_PATH)
     sync_events.before_chat(SETTINGS, service, conversation_key)
     state_workspace = SETTINGS.config.get('chat_context_workspaces', {}).get(project_id, {}).get(service)
@@ -372,21 +377,19 @@ async def resolve_recording_project(service: str, cwd: str | None = None, source
                                     query: str = '', force: bool = False,
                                     capture_mode: Literal['mcp-chat', 'code-hooks'] = 'mcp-chat',
                                     ctx: Context | None = None, new_chat: bool = False) -> dict:
-    """Identify the registered project on any AI client. Never guess identifiers or auto-register.
+    """Only for explicit requests or this native project's installed Obsidian bootstrap.
+    Never probe personal or unregistered chats. Codex and Claude Code rely on local hooks even if silent.
 
     Use the client's single local MCP root, observed absolute cwd or selected native source_project
     ID for this service. All evidence must agree. project_id only checks a match.
-    Omit conversation_key and new_chat for a read-only identity check. In daily mode pass a stable
-    conversation_key and first question as query to retrieve context once per Korean day.
-    For a bound project's startup line, use new_chat=true only at the first question, with
-    service, source_project and query. If the native chat ID is unavailable, omit conversation_key.
+    For automatic identification, send ONLY service and source_project. No query, chat key or new_chat.
+    Only after resolved=true, follow the response in this same project. For daily context use the
+    same source and confirmed project_id, with query and a stable conversation_key. On a new chat
+    use new_chat=true once. If the native chat ID is unavailable, omit conversation_key at that step.
     Reuse the returned key for later reads in this chat. A generated ctx- key is never a service ID.
     When relay_required=true use relay_key for both storage calls on every Claude Desktop turn.
     If resolved=false, stop. Do not fall back to project lists or unscoped reads.
     """
-    if conversation_key is not None or new_chat:
-        project_note.process_project_note(VAULT_PATH)
-    sync_events.before_chat(SETTINGS, service, conversation_key, new_chat=new_chat)
     return await identify(SETTINGS, service, ctx=ctx, cwd=cwd, source_project=source_project,
                           project_id=project_id, conversation_key=conversation_key, query=query,
                           force=force, capture_mode=capture_mode, new_chat=new_chat)

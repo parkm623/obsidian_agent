@@ -1,4 +1,6 @@
 import json
+from unittest.mock import patch
+
 from tests.record_helpers import RecordCase
 from obsidian_agent.record_hooks import RecordHookAdapter
 from obsidian_agent.record_context import build_context
@@ -21,6 +23,47 @@ class HookTests(RecordCase):
         raw = json.dumps(dict(cwd=str(self.repo), session_id=session, hook_event_name=name,
                              transcript_path='DO-NOT-READ', **extra)).encode()
         return RecordHookAdapter(self.vault).handle(raw, client)
+
+    def test_unbound_or_stopped_hooks_do_not_process_notes_open_records_or_sync(self):
+        nested = self.repo / 'separate'
+        (nested / '.git').mkdir(parents=True)
+        stopped = self.root / 'stopped'
+        stopped.mkdir()
+        reg = self.registry.register(str(stopped), 'stopped', ['codex', 'claude'])
+        self.registry.set_enabled(reg['project_id'], False, reg['revision'])
+        adapter = RecordHookAdapter(self.vault)
+        with patch('obsidian_agent.project_note.process_project_note') as apply_note, \
+                patch('obsidian_agent.record_hooks.RecordStore') as records, \
+                patch('obsidian_agent.sync_events.hook_event') as sync:
+            for client in ('codex', 'claude'):
+                for cwd in (None, str(self.root), str(nested), str(stopped)):
+                    for event in ('SessionStart', 'UserPromptSubmit', 'Stop'):
+                        with self.subTest(client=client, cwd=cwd, event=event):
+                            raw = json.dumps(dict(cwd=cwd, session_id='private', hook_event_name=event,
+                                                  prompt='first question', last_assistant_message='reply')).encode()
+                            self.assertEqual(adapter.handle(raw, client), {})
+            apply_note.assert_not_called()
+            records.assert_not_called()
+            sync.assert_not_called()
+
+    def test_changed_binding_during_note_processing_cannot_redirect_the_prompt(self):
+        other = self.root / 'other'
+        other.mkdir()
+        registered = self.registry.register(str(other), 'other', ['codex'])
+
+        def swap_roots(vault):
+            rows = self.registry.list()
+            rows[0]['project_root'], rows[1]['project_root'] = rows[1]['project_root'], rows[0]['project_root']
+            self.registry._save(rows)
+
+        with patch('obsidian_agent.project_note.process_project_note', side_effect=swap_roots) as apply_note, \
+                patch('obsidian_agent.record_hooks.RecordStore') as records, \
+                patch('obsidian_agent.sync_events.hook_event') as sync:
+            self.assertEqual(self.event('UserPromptSubmit', prompt='private'), {})
+            apply_note.assert_called_once_with(self.vault)
+            self.assertEqual(self.registry.resolve(self.repo, 'codex')['project_id'], registered['project_id'])
+            records.assert_not_called()
+            sync.assert_not_called()
 
     def test_register_once_new_resume_restart_and_user_revision(self):
         a = self.event('UserPromptSubmit', prompt='Keep the graph', turn_id='t1')
@@ -48,7 +91,6 @@ class HookTests(RecordCase):
         self.assertEqual(len(self.store.list()), count)
 
     def test_raw_commit_survives_view_failure(self):
-        from unittest.mock import patch
         with patch('obsidian_agent.record_hooks.project_records', side_effect=OSError('disk full')):
             result = self.event('Stop', last_assistant_message='saved', turn_id='t1')
         self.assertIn('원문 저장됨', result['systemMessage'])

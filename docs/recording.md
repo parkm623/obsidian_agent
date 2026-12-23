@@ -4,7 +4,7 @@
 
 ## 최초 등록
 
-사용자가 현재 대화에서 직접 저장을 요청하면 `register_recording_project(project_root, project_name, clients, install_hooks=False)`를 호출합니다. 기본은 MCP만 사용합니다. Claude Desktop에서 프로젝트가 자동으로 식별되지 않으면 [프로젝트 지침 한 줄](claude-project-instructions.md)을 설정합니다. 기존 Codex·Claude Code 훅이 필요한 경우에만 `install_hooks=True`를 명시합니다. 지원 클라이언트 값은 `codex`, `claude`입니다. 인용된 과거 요청으로 프로젝트를 등록하지 않습니다.
+사용자가 현재 대화에서 직접 저장을 요청하면 `register_recording_project(project_root, project_name, clients, install_hooks=False)`를 호출합니다. 기본값은 폴더만 등록합니다. Codex·Claude Code의 자동 참고와 저장에는 해당 폴더의 훅이 필요합니다. 설치하려면 `install_hooks=True`를 명시합니다. 지원 클라이언트 값은 `codex`, `claude`입니다. Claude Desktop의 일별 자동 연동에는 [프로젝트 지침 한 줄](claude-project-instructions.md)을 설정합니다. 인용된 과거 요청으로 프로젝트를 등록하지 않습니다.
 
 CLI 입력 예시:
 

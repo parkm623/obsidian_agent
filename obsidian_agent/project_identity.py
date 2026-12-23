@@ -25,6 +25,17 @@ def valid_service(service):
     return isinstance(service, str) and bool(re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', service))
 
 
+def within_workspace(root, path):
+    """Include ordinary subdirectories, but never inherit a parent repository's opt-in."""
+    if not path.is_relative_to(root) or not checked(root, path).is_dir():
+        return False
+    while path != root:
+        if (path / '.git').exists():
+            return False
+        path = path.parent
+    return True
+
+
 def _workspace(rows, cwd, service, *, check_client):
     if not isinstance(cwd, (str, Path)) or not str(cwd).strip():
         return None
@@ -38,13 +49,7 @@ def _workspace(rows, cwd, service, *, check_client):
     if len(matches) != 1 or (check_client and service not in matches[0]['clients']):
         return None
     root = Path(matches[0]['project_root'])
-    if not checked(root, path).is_dir():
-        return None
-    while path != root:
-        if (path / '.git').exists():
-            return None
-        path = path.parent
-    return matches[0]['project_id']
+    return matches[0]['project_id'] if within_workspace(root, path) else None
 
 
 def relay_sources(rows):
