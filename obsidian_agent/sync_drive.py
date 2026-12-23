@@ -151,6 +151,11 @@ def _request(path, headers, body=None, *, timeout, host='www.googleapis.com', si
 
 
 def _access_token(timeout, token_file=None):
+    # Only a new personal profile opts into the relay. An existing login
+    # (including an inherited token override) must never go to that host.
+    if isinstance(token_file, str) and Path(token_file).name == 'personal-login.dpapi':
+        from obsidian_agent.personal_pc import access_token
+        return access_token(timeout, token_file)
     if 'OBSIDIAN_AGENT_SYNC_ACCESS_TOKEN' in os.environ:
         return _bearer(os.environ['OBSIDIAN_AGENT_SYNC_ACCESS_TOKEN'])
     if 'OBSIDIAN_AGENT_SYNC_TOKEN_FILE' in os.environ or token_file is None:

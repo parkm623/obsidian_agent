@@ -106,9 +106,10 @@ def register_recording_project(project_root: str, project_name: str, clients: li
     if install_hooks:
         try:
             options = SETTINGS.config.get('drive_sync')
-            public = isinstance(options, dict) and 'public_backup_folder_id' in options
+            installed = isinstance(options, dict) and ('public_backup_folder_id' in options or
+                        Path(str(options.get('token_file',''))).name == 'personal-login.dpapi')
             setup = install_project_hooks(reg, sys.executable, Path(__file__).resolve().parent / 'pilot_hook.py',
-                                          config=SETTINGS.config_path if public else None)
+                                          config=SETTINGS.config_path if installed else None)
             atomic(RecordStore(VAULT_PATH, reg['project_id'])._path('client-setup.json'), encoded(setup))
             result['client_setup'] = setup
         except (OSError, ValueError):

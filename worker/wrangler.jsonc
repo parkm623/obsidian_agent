@@ -1,0 +1,11 @@
+{
+  "name": "obsidian-agent-personal-auth",
+  "main": "index.mjs",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "ratelimits": [
+    { "name": "TOKEN_LIMIT", "namespace_id": "198419", "simple": { "limit": 60, "period": 60 } }
+  ]
+}

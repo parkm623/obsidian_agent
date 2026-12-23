@@ -10,6 +10,10 @@ client_secret*.json
 sync-token.json
 drive-token.json
 drive-token.dpapi
+personal-login.dpapi
+/worker/.wrangler/
+/worker/.dev.vars*
+/worker/.env*
 
 # 로컬 머신 설정 (머신마다 vault 경로가 다름)
 obsidian_agent.toml

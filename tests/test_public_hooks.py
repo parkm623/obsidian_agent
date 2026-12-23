@@ -64,3 +64,10 @@ class PublicHooksTests(RecordCase):
         self.assertNotIn('warning', self.register())
         for path in self.paths:
             self.assertNotIn(b'--agent-config', path.read_bytes())
+
+    def test_new_personal_pc_binds_install_profile_to_later_hooks(self):
+        self.start(public=False)
+        self.server.SETTINGS.config['drive_sync']['token_file'] = str(self.root/'personal-login.dpapi')
+        self.assertNotIn('warning', self.register())
+        for path in self.paths:
+            self.assertIn(b'--agent-config', path.read_bytes())

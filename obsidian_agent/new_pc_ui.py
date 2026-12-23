@@ -207,6 +207,8 @@ class Wizard:
             tip = '보관함은 복원했습니다. MCP 설정과 자동 저장 훅을 확인하세요.'
         elif 'No private sync folder' in message:
             tip = '비공개 동기화 폴더가 없습니다. 기존 PC와 같은 Google 계정 및 전용 설치 파일을 사용해 주세요.'
+        elif getattr(self.session, 'personal_relay', False) and self.phase == 'Google 로그인':
+            tip = '기존 개인용 Google 계정과 인터넷 연결을 확인하세요. 인증 중계에 문제가 있다면 잠시 후 CMD를 다시 실행하세요.'
         elif 'authorization failed' in message:
             tip = 'Google 로그인이 취소되었거나 승인이 만료됐습니다. 설치 파일을 다시 실행하세요.'
         elif 'changed' in message or 'Multiple project settings' in message:
@@ -231,6 +233,8 @@ class Wizard:
             return self.session.discover()
         message = ('브라우저에서 백업을 저장할 Google 계정을 선택하세요. 이전 기록을 복원하려면 기존 PC와 같은 계정을 사용하세요.'
                    if self.public else '브라우저에서 기존 PC와 같은 Google 계정으로 연결을 승인하세요.')
+        if getattr(self.session, 'personal_relay', False):
+            message += ' 로그인과 토큰 갱신은 전용 Cloudflare Worker를 거치고 대화와 노트는 Google Drive로 직접 전송합니다.'
         self.work('Google 로그인',message,authenticate,self.logged_in)
 
     def logged_in(self,folders):

@@ -6,7 +6,9 @@
 
 ## Windows 설치 방식
 
-개인 PC에서는 [Install-Personal.cmd](Install-Personal.cmd)를 사용합니다. [개인용 새 PC 복원 안내](docs/windows-setup.md)에 따라 본인의 개인용 설치 파일 또는 앱 등록 JSON을 별도로 준비하세요. 별도 Google 계정으로 시작하는 [다중 사용자용 설치 방식](docs/public-setup.md)은 공개 전 테스트 단계입니다. 개인용 설치 파일이나 로그인 정보를 공유하지 마세요.
+개인용 Google 앱을 만든 계정은 [Install-Obsidian-Agent.cmd](Install-Obsidian-Agent.cmd) 한 개로 새 PC를 설정할 수 있습니다. **Download raw file**로 내려받은 뒤 실행하고 Google 로그인과 복원 설정을 확인하세요. [새 PC 설치와 인증 정보 처리](docs/personal-cmd.md)
+
+기존 [개인용 EXE와 JSON을 사용하는 설치 방식](docs/windows-setup.md)도 지원합니다. 다른 Google 계정으로 시작하는 [다중 사용자용 설치 방식](docs/public-setup.md)은 공개 전 테스트 단계입니다. 개인용 EXE와 로그인 정보를 공유하지 마세요.
 
 ## 사용 흐름
 

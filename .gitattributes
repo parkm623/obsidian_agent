@@ -1,0 +1,2 @@
+# Preserve the exact bytes of the generated single-file Windows installer on GitHub.
+/Install-Obsidian-Agent.cmd -text whitespace=cr-at-eol
