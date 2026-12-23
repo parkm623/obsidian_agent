@@ -195,11 +195,25 @@ def _write(registry, raw, rendered):
                           checked(vault, vault / '.obsidian_agent/project-note-backups'))
 
 
+def _normalize_table(body):
+    """Obsidian pads table cells and resizes the alignment dashes when editing."""
+    lines = body.split('\n')
+    for pos in range(4, len(lines)):
+        line = lines[pos]
+        if not (line.startswith('|') and line.endswith('|')):
+            break
+        cells = [cell.strip(' ') for cell in line[1:-1].split('|')]
+        if pos == 5:
+            cells = [re.sub(r'^(:?)-+(:?)$', r'\g<1>---\g<2>', cell) for cell in cells]
+        lines[pos] = '| ' + ' | '.join(cells) + ' |'
+    return '\n'.join(lines)
+
+
 def refresh_project_note(vault, preserve_draft_as_copy=False):
     """Publish a fresh snapshot. Never discard unchecked drafts, personal notes or unrelated files."""
     registry = ProjectRegistry(vault)
     raw, _, _, baseline, body, memo = _read(registry)
-    draft = raw is not None and digest(body.encode()) != baseline
+    draft = raw is not None and digest(_normalize_table(body).encode()) != baseline
     if draft and preserve_draft_as_copy is not True:
         raise ValueError('Project note has unapplied edits. Preview the changes before refreshing')
     rows = registry.list()
@@ -234,7 +248,7 @@ def _preview(registry):
     # Keep previously drafted v1 edits bound to the old checkbox positions.
     expected, controls = _layout(rows, env, legacy=version == '1')
     edits, submitted = {}, False
-    actual = body.split('\n')
+    actual = _normalize_table(body).split('\n')
     if digest('\n'.join(expected).encode()) != baseline or len(expected) != len(actual):
         raise ValueError('Project note layout changed. Only toggle the original checkboxes')
     for pos, (line, original) in enumerate(zip(actual, expected)):

@@ -40,6 +40,24 @@ class ProjectNoteTests(RecordCase):
     def submit(self):
         self.edit('- [ ] 변경 사항 적용', '- [x] 변경 사항 적용')
 
+    def test_obsidian_table_padding_is_safe_for_preview_apply_and_refresh(self):
+        self.refresh()
+        self.edit('| 번호 | 프로젝트 |', '|  번호 | 프로젝트                |')
+        self.edit('| ---: | --- |', '| --: | -------------------- |')
+        self.edit('| 1 | demo |', '|   1 | demo                 |')
+        self.assertEqual(self.preview()['changes'], [])
+        self.edit('- [x] 이전 대화 자동 참고', '- [ ] 이전 대화 자동 참고')
+        self.submit()
+        self.assertTrue(self.process()['applied'])
+        self.assertFalse(self.registry.get(self.pid)['auto_context'])
+        self.edit('| 1 | demo |', '|   1 | demo                 |')
+        self.assertTrue(self.refresh()['written'])
+        self.edit('| 1 | demo |', '|   2 | demo                 |')
+        with self.assertRaises(ValueError):
+            self.preview()
+        with self.assertRaises(ValueError):
+            self.refresh()
+
     def test_refresh_and_preview_leave_project_data_and_eligibility_alone(self):
         before = self.registry.path.read_bytes()
         self.assertFalse(self.path.exists())

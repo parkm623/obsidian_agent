@@ -9,7 +9,7 @@ description = "Shared Obsidian project memory and task handoff for local AI clie
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "fastmcp",
+  "mcp>=1.26,<2",
 ]
 
 [project.optional-dependencies]

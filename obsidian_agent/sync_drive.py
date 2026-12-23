@@ -70,6 +70,73 @@ def authorize_sync() -> None:
         raise ValueError('Unable to save sync credentials in the selected directory') from None
 
 
+def public_client_id(value):
+    if not isinstance(value, str) or not re.fullmatch(
+            r'[A-Za-z0-9][A-Za-z0-9_-]{0,254}\.apps\.googleusercontent\.com', value):
+        raise ValueError('Invalid public desktop client ID')
+    return value
+
+
+def authorize_public(client_id, token_file):
+    """Desktop public client using a loopback redirect and a fresh PKCE verifier."""
+    from obsidian_agent.device_token import protect
+    client_id = public_client_id(client_id)
+    target = Path(token_file)
+    if (not target.is_absolute() or target.drive.startswith('\\') or target.exists()
+            or not checked(target.anchor, target).parent.is_dir()):
+        raise ValueError('Use a new local device token file')
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    class PublicFlow(InstalledAppFlow):
+        def fetch_token(self, **kwargs):
+            # requests-oauthlib defaults to HTTP Basic unless the ID goes in the body.
+            return super().fetch_token(include_client_id=True, **kwargs)
+
+    config = dict(client_id=client_id, client_secret=None, token_uri=_TOKEN_URI,
+                  auth_uri='https://accounts.google.com/o/oauth2/v2/auth')
+    try:
+        flow = PublicFlow.from_client_config({'installed': config}, scopes=[_SCOPE],
+                                             autogenerate_code_verifier=True)
+        grant = flow.run_local_server(host='127.0.0.1', port=0, timeout_seconds=180,
+                                      authorization_prompt_message=None, prompt='consent select_account')
+        if not grant.refresh_token or (grant.granted_scopes is not None and list(grant.granted_scopes) != [_SCOPE]):
+            raise ValueError
+        raw = encoded(dict(profile='external-v1', client_id=client_id, token_uri=_TOKEN_URI,
+                           scopes=[_SCOPE], refresh_token=grant.refresh_token))
+    except Exception:
+        raise ValueError('Drive sync authorization failed or was cancelled') from None
+    with _private_output(target) as output:
+        output.write(protect(raw))
+
+
+def public_access_token(timeout, *, token_file):
+    """Require an explicit, separate external profile. Personal environment overrides do not apply."""
+    from obsidian_agent.device_token import unprotect
+    path = Path(token_file)
+    if not path.is_absolute() or path.drive.startswith('\\'):
+        raise ValueError('Expected an absolute public sync token path')
+    path = checked(path.anchor, path)
+    if path.stat().st_size > 65536:
+        raise ValueError('Invalid public Drive credentials')
+    data = json.loads(unprotect(path.read_bytes()))
+    if (not isinstance(data, dict) or data.get('profile') != 'external-v1'
+            or 'client_secret' in data or data.get('scopes') != [_SCOPE]
+            or data.get('token_uri') != _TOKEN_URI or not isinstance(data.get('refresh_token'), str)
+            or not data['refresh_token']):
+        raise ValueError('Invalid public Drive credentials')
+    body = urlencode(dict(grant_type='refresh_token', client_id=public_client_id(data.get('client_id')),
+                          refresh_token=data['refresh_token']))
+    headers = {'Content-Type': 'application/x-www-form-urlencoded'}
+    result = _request('/token', headers, body, host='oauth2.googleapis.com', timeout=timeout)
+    if result.get('scope', _SCOPE) != _SCOPE:
+        raise ValueError('Unexpected Drive sync token scope')
+    return _bearer(result.get('access_token'))
+
+
+class DriveConnectionError(ValueError):
+    """Transport interrupted before a response could be read and validated."""
+
+
 def _request(path, headers, body=None, *, timeout, host='www.googleapis.com', size=None):
     # No automatic redirects, token replay, retries or exceptions containing response bodies.
     try:
@@ -80,7 +147,7 @@ def _request(path, headers, body=None, *, timeout, host='www.googleapis.com', si
                     raise ValueError(f'Drive sync failed (HTTP {response.status})')
                 return _read_object(response) if size is None else response.read(size + 1)
     except (client.HTTPException, OSError):
-        raise ValueError('Drive sync request failed or was interrupted') from None
+        raise DriveConnectionError('Drive sync request failed or was interrupted') from None
 
 
 def _access_token(timeout, token_file=None):
@@ -131,13 +198,18 @@ def create_folder() -> str:
 
 
 class _SyncDrive:
-    def __init__(self, folder_id, timeout, token_file=None):
+    def __init__(self, folder_id, timeout, token_file=None, *, public_backup_id=None):
         self.folder_id = _identifier(folder_id)
         self._timeout = timeout
-        self._headers = {'Authorization': 'Bearer ' + _access_token(timeout, token_file)}
+        token = (_access_token(timeout, token_file) if public_backup_id is None
+                 else public_access_token(timeout, token_file=token_file))
+        self._headers = {'Authorization': 'Bearer ' + token}
         folder = _file_request('/drive/v3/files/' + self.folder_id, _FOLDER_FIELDS, self._headers, timeout=timeout)
         if _folder_id(folder) != self.folder_id:
             raise ValueError('Sync folder identity mismatch')
+        if public_backup_id is not None:
+            from obsidian_agent.public_drive import validate_sync_folder
+            validate_sync_folder(folder, public_backup_id)
 
     def _file_id(self, item):
         if (not isinstance(item, dict) or item.get('parents') != [self.folder_id]
@@ -217,10 +289,13 @@ class _SyncDrive:
         return item
 
 
-def connect(folder_id: str, *, timeout: float = 8, token_file: str | None = None) -> _SyncDrive:
+def connect(folder_id: str, *, timeout: float = 8, token_file: str | None = None,
+            public_backup_id=None) -> _SyncDrive:
     """Noninteractive. Each invocation checks the app-private folder before writing."""
     if type(timeout) not in (int, float) or not 0 < timeout <= 8:
         raise ValueError('Set a positive sync request timeout up to 8 seconds')
+    if public_backup_id is not None:
+        return _SyncDrive(folder_id, timeout, token_file, public_backup_id=_identifier(public_backup_id))
     return _SyncDrive(folder_id, timeout, token_file)
 
 

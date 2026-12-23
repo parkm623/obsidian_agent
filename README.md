@@ -4,6 +4,10 @@
 
 **2026-11-05 대화 보관소:** 자동 해석·주제·결정·현재 상태 정리는 하지 않습니다. 해석은 사용자가 별도로 요청할 때만 수행합니다. [현재 제품 기준](docs/project-direction.md) · [설계](docs/superpowers/specs/2026-11-05-conversation-vault-design.md).
 
+## Windows 설치 방식
+
+개인 PC에서는 [Install-Personal.cmd](Install-Personal.cmd)를 사용합니다. [개인용 새 PC 복원 안내](docs/windows-setup.md)에 따라 본인의 개인용 설치 파일 또는 앱 등록 JSON을 별도로 준비하세요. 별도 Google 계정으로 시작하는 [다중 사용자용 설치 방식](docs/public-setup.md)은 공개 전 테스트 단계입니다. 개인용 설치 파일이나 로그인 정보를 공유하지 마세요.
+
 ## 사용 흐름
 
 1. 프로젝트에서 **“이 프로젝트 옵시디언에 백업해줘”**라고 요청합니다.
@@ -60,6 +64,8 @@ projects/<프로젝트>/
 - `read_record`와 `list_records`의 `message_classification`은 조회 시 계산한 별도 메타데이터입니다. 원문 receipt와 그 `receipt_sha256`에는 포함되지 않습니다.
 
 ## 설치
+
+기존 Google Drive 동기화를 사용하는 새 Windows PC에서는 [개인용 설치 파일로 한 번에 복원하기](docs/windows-setup.md)를 권장합니다. 설치 파일을 실행하고 같은 Google 계정으로 로그인한 뒤, 개발 폴더·노트·AI 연결을 한 화면에서 확인합니다. 기존 파일이 있는 보관함은 보호합니다.
 
 여러 PC에서 같은 대화와 프로젝트 설정을 이어 쓰려면 [Google Drive 양방향 동기화](docs/drive-sync.md)를 설정합니다. MCP 연결, 첫 질문과 저장 시점에만 확인하며 별도 상주 프로그램을 설치하지 않습니다. 동기화는 기본적으로 꺼져 있으며 기존 예약 백업과 별도 폴더를 사용합니다.
 

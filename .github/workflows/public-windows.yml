@@ -1,0 +1,57 @@
+name: Build public Windows installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: New release tag (for example v18.0.0)
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  build-draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check release inputs and test the two installation modes
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '\Av[0-9]+(\.[0-9]+){0,2}\z') { throw 'Use a version tag such as v18.0.0' }
+          python -B -X utf8 -m unittest tests.test_windows_setup
+          if ($LASTEXITCODE -ne 0) { throw 'Installer tests failed' }
+
+      - name: Build and verify the public installer
+        shell: pwsh
+        env:
+          PUBLIC_ID: ${{ vars.OBSIDIAN_AGENT_PUBLIC_CLIENT_ID }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:PUBLIC_ID)) { throw 'Set OBSIDIAN_AGENT_PUBLIC_CLIENT_ID' }
+          python scripts/build_windows_setup.py --public-client-id "$env:PUBLIC_ID" --output ObsidianAgent-Setup.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Public build failed' }
+          .\ObsidianAgent-Setup.exe --verify-public
+          if ($LASTEXITCODE -ne 0) { throw 'Installer failed public verification' }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath .\ObsidianAgent-Setup.exe).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath .\SHA256SUMS.txt -Value "$hash  ObsidianAgent-Setup.exe" -Encoding ascii
+
+      - name: Attach only the verified installer and checksum to a draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $refs = gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$env:RELEASE_TAG" --jq '.[].ref'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify release tag' }
+          if ($refs -contains "refs/tags/$env:RELEASE_TAG") { throw 'Choose a new tag' }
+          gh release create "$env:RELEASE_TAG" .\ObsidianAgent-Setup.exe .\SHA256SUMS.txt --draft --target "$env:GITHUB_SHA" --title "Obsidian Agent $env:RELEASE_TAG" --notes "Windows installer for the public Google sign-in client. See docs/public-setup.md."
+          if ($LASTEXITCODE -ne 0) { throw 'Draft creation failed' }

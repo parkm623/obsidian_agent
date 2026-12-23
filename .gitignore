@@ -2,6 +2,15 @@
 __pycache__/
 *.py[cod]
 
+# Keep all installer builds and PC-specific OAuth files out of source control.
+ObsidianAgent-Setup*.exe
+oauth-*-client.json
+desktop-client.json
+client_secret*.json
+sync-token.json
+drive-token.json
+drive-token.dpapi
+
 # 로컬 머신 설정 (머신마다 vault 경로가 다름)
 obsidian_agent.toml
 review/browser-companion-probe/

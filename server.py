@@ -77,8 +77,8 @@ def _numbered_read(fn):
 def get_drive_sync_status() -> dict:
     """Read the last local sync result without network access or a backup job.
 
-    Report conversation status and optional note_sync.status separately. A synced
-    conversation does not imply that personal notes and attachments were synced.
+    Report conversation status, optional note_sync.status and public backup.status
+    separately. Check archive uploads and skips before claiming a new backup.
     """
     return sync_status(VAULT_PATH) if sync_events.enabled(SETTINGS) else {'status': 'disabled'}
 
@@ -94,8 +94,9 @@ def sync_drive_now() -> dict:
 def register_recording_project(project_root: str, project_name: str, clients: list[str], install_hooks: bool = False) -> dict:
     """Register the requested project, including the vault's authorized Drive backup default if configured.
 
-    Drive enrollment uses the existing schedule; it does not upload immediately or prove recovery.
-    Default recording is MCP-only; Code hooks are opt-in. Do not require a second backup request.
+    Personal profiles retain their existing schedule. Public profiles archive on eligible
+    daily activity after sync. Check get_drive_sync_status for backup.status and upload counts.
+    Code hooks are opt-in. Do not require a second backup request.
     Without a local folder use register_chat_project(project_name, service).
     """
     reg = service.register(project_root, project_name, clients)
@@ -104,7 +105,10 @@ def register_recording_project(project_root: str, project_name: str, clients: li
     result['drive_backup'] = registration_status(VAULT_PATH, reg)
     if install_hooks:
         try:
-            setup = install_project_hooks(reg, sys.executable, Path(__file__).resolve().parent / 'pilot_hook.py')
+            options = SETTINGS.config.get('drive_sync')
+            public = isinstance(options, dict) and 'public_backup_folder_id' in options
+            setup = install_project_hooks(reg, sys.executable, Path(__file__).resolve().parent / 'pilot_hook.py',
+                                          config=SETTINGS.config_path if public else None)
             atomic(RecordStore(VAULT_PATH, reg['project_id'])._path('client-setup.json'), encoded(setup))
             result['client_setup'] = setup
         except (OSError, ValueError):

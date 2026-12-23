@@ -165,7 +165,7 @@ def _exchange(vault, drive, scope, roots, paused):
     return result
 
 
-def _attempt(vault, connect, scope, roots, *, save_pending=False):
+def _attempt(vault, connect, scope, roots, *, save_pending=False, backup=None):
     vault = ProjectRegistry(vault).vault
     with project_lock(vault, '_drive_sync'):
         rows = ProjectRegistry(vault).list()
@@ -181,7 +181,15 @@ def _attempt(vault, connect, scope, roots, *, save_pending=False):
                 return dict(status='disabled', reason='projects_paused', uploaded_records=0, downloaded_records=0)
         if save_pending:
             _save_pending(vault, scope)
-        return _exchange(vault, connect(), scope, roots, paused)
+        result = _exchange(vault, connect(), scope, roots, paused)
+        if backup and result['status'] == 'synced':
+            # One public-device archive attempt per eligible day under the same
+            # lock as the local opt-out. Keep the durable conversation result.
+            try:
+                result['backup'] = backup()
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, sqlite3.Error):
+                result['backup'] = dict(status='pending', reason='archive_not_verified')
+        return result
 
 
 def sync_once(vault, drive, *, project_ids=None, project_roots=None):
@@ -278,11 +286,24 @@ def run_sync(settings, reason='manual'):
         return dict(status='blocked', reason='configuration')
     try:
         connection = {'token_file': options['token_file']} if 'token_file' in options else {}
+        backup = None
+        policy = load_policy(vault)
+        if 'public_backup_folder_id' in options or (policy or {}).get('automation_id') == 'public-drive-v1':
+            from obsidian_agent import public_backup, public_drive
+            destination = _identifier(options.get('public_backup_folder_id'))
+            if (scope != 'enrolled' or not policy or not policy['enabled'] or destination == folder
+                    or destination != policy['folder_id'] or policy['automation_id'] != 'public-drive-v1'
+                    or not isinstance(options.get('token_file'), str)):
+                raise ValueError('Public backup configuration mismatch')
+            connection['public_backup_id'] = destination
+            def backup():
+                store = public_drive.backup_store(folder, destination, Path(options['token_file']), lazy=True)
+                return public_backup.run(vault, store)
         if reason == 'chat':
             connection['timeout'] = 2
         # Desktop turns are already durable. Leave unrelated code-hook queues to their own events.
         result = _attempt(vault, lambda: sync_drive.connect(folder, **connection), scope,
-                          options.get('project_roots'), save_pending=reason not in ('chat', 'desktop'))
+                          options.get('project_roots'), save_pending=reason not in ('chat', 'desktop'), backup=backup)
         if result.get('settings_applied'):
             refresh_if_clean(vault)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, OverflowError,
