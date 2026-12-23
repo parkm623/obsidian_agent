@@ -46,5 +46,3 @@ python -B server.py claude-export-import --input selected.json
 - UTF-8 JSON 배열과 루트에 `conversations.json` 하나가 있는 ZIP을 지원한다. 입력 파일·압축 해제된 JSON은 각각 최대 32 MiB다. ZIP 경로를 디스크에 풀지 않는다. manifest의 URL을 자동으로 따라가지 않는다.
 - 선택 ID·변경된 파일·스키마 오류는 기록 전에 검증한다. 디스크 쓰기 오류로 일부 기록만 남을 수 있으며, 재실행 시 이미 저장한 동일 객체는 중복되지 않는다. 노트 생성 실패 시 원문은 남고 `rebuild_record_views`로 재생성한다.
 - 전체 내보내기 파일은 원래 다운로드 위치에 남는다. 별도 백업이나 복구 시험을 완료했다는 뜻은 아니다.
-
-2026-10-14 실제 export를 임시 보관함에서 검증했다. 44개 중 시험 대화 2개/8메시지만 저장, 바이트 구간 일치, 재실행 중복 없음, 일별 노트 1개, 원문 무결성 검사를 통과했다. [검증 기록](../review/claude-selected-import-verified.json)

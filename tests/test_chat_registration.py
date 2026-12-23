@@ -11,7 +11,7 @@ class ChatRegistrationTests(RecordCase):
         super().setUp()
         self.server = load_server(self.vault)
 
-    def register_chat(self, name='X-con EAI'):
+    def register_chat(self, name='Example Project'):
         self.assertTrue(callable(getattr(self.server, 'register_chat_project', None)),
                         'Chat registration must not require a local project folder')
         return self.server.register_chat_project(project_name=name)

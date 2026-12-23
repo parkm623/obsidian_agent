@@ -33,7 +33,7 @@ class CaptureReviewBackupTests(RecordCase):
         from obsidian_agent.capture_review import record_capture_review
 
         evidence = dict(kind='visible_messages',
-                        conversation_url='https://claude.ai/chat/a62ad3d1-72ad-43fd-b4d7-ae8dc324cbb2',
+                        conversation_url='https://claude.ai/chat/dddddddd-dddd-4ddd-8ddd-dddddddddddd',
                         messages=[dict(role='user', sha256=hashlib.sha256(b'question').hexdigest()),
                                   dict(role='assistant', sha256=hashlib.sha256(b'answer').hexdigest())])
         record_capture_review(self.vault, self.pid, self.cid, evidence)

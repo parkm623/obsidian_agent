@@ -106,6 +106,6 @@ python -B -m unittest discover -s tests
 python -B examples/recording_demo.py --output-dir C:/path/to/new-synthetic-recording
 ```
 
-데모는 새 가상 vault만 만들며 실제 계정·과거 전사 파일을 읽지 않습니다. 기존 파일럿은 원문 해시와 수집 목록을 비교한 뒤 새 저장소로 전환하고 이전 DB를 보존합니다. 제거된 코드와 해당 API만 검사하던 테스트는 `review/retired-code`에 참고용 텍스트로 보관했습니다. 현재 런타임에는 로드되지 않습니다.
+데모는 새 임시 보관함에 가상 문답을 저장합니다. `report.json`의 `project_note` 경로에서 대화 목록을 확인하세요. 실제 계정이나 기존 대화 기록은 읽지 않습니다.
 
-[프로젝트 기준](project-direction.md) · [대화 보관소 설계](superpowers/specs/2026-11-05-conversation-vault-design.md) · [이전 전환 기록](superpowers/plans/record-graph-progress.md)
+[프로젝트 운영 원칙](project-direction.md) · [기존 자료 전환](recording.md#기존-자료-전환) · [백업과 복구 검증](google-drive-backup.md)

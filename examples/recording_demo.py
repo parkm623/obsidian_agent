@@ -44,7 +44,7 @@ def run(output):
     assert 'SYNTHETIC USER' in context['text'] and 'SYNTHETIC AI' in context['text']
     report = dict(synthetic_only=True, project_id=reg['project_id'], storage=store.verify(),
                   projection_conflicts=projection['conflicts'], context_length=len(context['text']),
-                  project_note=str(store.area / '개요.md'), message_target=target,
+                  project_note=str(store.area / '프로젝트.md'), message_target=target,
                   real_client_hooks_verified=False, obsidian_ui_verified=False,
                   separate_backup_verified=False, migration_test='covered by test_record_migration')
     atomic(output / 'report.json', encoded(report))

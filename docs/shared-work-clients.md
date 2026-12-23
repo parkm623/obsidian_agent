@@ -1,6 +1,6 @@
-# 여러 AI에서 같은 작업 이어가기
+# 여러 AI 앱에 같은 보관함 연결하기
 
-Claude Desktop, Claude Code, Codex, Gemini CLI가 **같은 로컬 서버 코드와 같은 설정 파일**을 사용하면 `projects/<프로젝트>/작업 현황.md`를 함께 읽고 갱신할 수 있습니다. 선택 프로젝트는 수집 원문과 작업 현황을 함께 조회합니다. 자동 수집·맥락 주입은 프로젝트 훅을 설치한 Codex/Claude Code가 대상이며, 다른 MCP 클라이언트는 기록 도구를 명시적으로 호출합니다. 실제 작업 순서는 [에이전트 작업 규칙](agent-workflow.md)을 따릅니다.
+같은 PC의 Codex, Claude Desktop, Claude Code, Gemini CLI가 동일한 보관함을 사용하도록 설정합니다. PC가 여러 대라면 [Drive 동기화](drive-sync.md)를 참고하세요.
 
 ## 연결 설정 만들기
 
@@ -32,13 +32,11 @@ print(snippets["claude_desktop"])
 
 기존 설정에서 **`obsidian_agent` 항목만** 병합하세요. 다른 서버·모델·권한·인증 설정은 유지합니다. 같은 서버가 `obsidian-agent`처럼 다른 이름으로 이미 등록되어 있다면 중복 추가하지 말고 기존 항목의 경로를 확인해 갱신합니다. 모든 조각에는 동일한 절대 경로의 `OBSIDIAN_AGENT_CONFIG`가 들어갑니다. 설정 파일에는 비밀값을 복사할 필요가 없습니다. 개인 절대 경로가 포함된 프로젝트 설정을 다른 사람에게 배포할 때에는 각자의 경로로 조정해야 합니다.
 
-2026-09-28 공식 문서 확인: [Codex MCP 설정](https://learn.chatgpt.com/docs/extend/mcp?surface=cli), [Claude Code MCP와 프로젝트 범위](https://code.claude.com/docs/en/mcp), [MCP 공식 Claude Desktop 로컬 서버 안내](https://modelcontextprotocol.io/docs/develop/connect-local-servers), [Gemini CLI MCP 설정](https://geminicli.com/docs/tools/mcp-server/), [Gemini CLI 설정 위치](https://geminicli.com/docs/reference/configuration/).
-
 ## 실제 연결 확인
 
-1. 설정 적용 또는 서버 업데이트 후 해당 클라이언트의 MCP 서버를 재시작·재연결합니다. 필요하면 앱을 완전히 종료한 뒤 다시 실행합니다. 프로젝트 서버 승인 요청이 나오면 내용을 확인합니다.
-2. 클라이언트에서 `get_work_context(project_name="프로젝트명")`를 실제 호출합니다. 설정 항목이 존재한다는 사실만으로 연결 성공이라고 판단하지 않습니다.
-3. 다른 클라이언트에서 같은 호출을 하여 `path`, `work_id`, 최신 `content_hash`가 같은지 확인합니다. 아직 초기화하지 않은 프로젝트는 `initialized: false`가 반환되므로 먼저 명시적인 자료로 초기화합니다.
-4. 한 클라이언트가 작업을 인계한 뒤 다른 클라이언트가 다시 읽어 최신 상태를 이어받는지 확인합니다. 저장된 과거 테스트 수는 현재 연결이나 코드 검증 결과가 아닙니다.
+1. 설정을 적용하고 각 앱에서 `obsidian_agent`를 다시 연결합니다. 도구 승인이 필요하면 대상과 권한을 확인하세요.
+2. 각 앱에서 `get_system_status`를 호출해 같은 보관함을 가리키는지 확인합니다.
+3. [프로젝트 식별](mcp-chat.md#프로젝트-자동-식별) 결과가 일치하는지 확인합니다. 폴더를 쓰는 앱은 등록한 작업 폴더를, Claude Desktop은 해당 Claude 프로젝트를 사용합니다.
+4. 보존해도 되는 짧은 질문을 보내고 [수신 상태](daily-chat.md#저장-상태와-원문-대조)를 확인합니다. 다른 앱에서 같은 프로젝트의 새 채팅을 열고 앞선 문답이 참고되는지 확인합니다.
 
-이 설정은 서버를 실행할 수 있고 같은 로컬 파일시스템에 접근하는 **MCP 호환 클라이언트**용입니다. 모델 자체에 모든 외부 서비스 접근 권한이 생기는 것은 아닙니다. 일반 웹 채팅·클라우드 앱이 내 PC의 stdio 서버에 자동 연결되지는 않습니다. 그런 환경에는 해당 제품이 지원하는 접근 가능한 연결 방식이 별도로 필요하며, 이 프로젝트는 공개 HTTP 서버나 인증 브리지를 제공하지 않습니다. 다중 기기 클라우드 동기화나 네트워크 드라이브 간 잠금도 보장하지 않습니다.
+이 설정은 로컬 MCP 서버를 실행할 수 있는 앱에서 사용합니다. 다른 앱이나 웹 채팅에는 별도 연결이 필요합니다.

@@ -15,21 +15,21 @@ personal-login.dpapi
 /worker/.dev.vars*
 /worker/.env*
 
-# 로컬 머신 설정 (머신마다 vault 경로가 다름)
+# Keep machine settings, private vaults and historical setup files local.
 obsidian_agent.toml
-review/browser-companion-probe/
-review/backup-rehearsal-data/
+/obsidian_vault/
+/pilot/
+/docs/claude-project-instructions-*.md
 .test-tmp/
-review/conversation-vault-change/pre-transition/
-review/conversation-vault-change/post-transition/
-review/conversation-vault-change/portable/
-review/vault-organization-change/
 
-# Machine-local recordings, review snapshots, and generated analysis
+# Only the portable Drive backup commands belong in source control.
 /review/*
+!/review/drive_backup_targets.py
 !/review/prepare_backup_rehearsal.py
-!/review/verify_phase12_backup.py
+!/review/verify_drive_backup.py
+!/review/publish_backup_status.py
+
+# Machine-local recordings and generated analysis
 /.ua/
 /.obsidian-recording-setup/
 /.codex/
-/pilot/config.json

@@ -1,12 +1,12 @@
-"""Read-only observation classification; fixtures are scoped synthetic live UI captures."""
+"""Read-only observation classification; fixtures are synthetic examples with fictitious IDs."""
 import importlib.util
 from pathlib import Path
 import re
 import unittest
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'desktop_ui'
-PROJECT = '01a137d4-206e-70c5-8f61-0de68121ccc6'
-CHAT = '1d43452a-7ce9-4e6a-b134-a6c19c70ab12'
+PROJECT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+CHAT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 OTHER = '11111111-1111-4111-8111-111111111111'
 
 

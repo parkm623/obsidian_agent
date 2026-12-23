@@ -10,7 +10,7 @@ from obsidian_agent.record_io import encoded
 from tests.record_helpers import RecordCase
 
 
-URL = 'https://claude.ai/chat/3981ace1-81b9-4cc2-ab71-9ce6bb750792'
+URL = 'https://claude.ai/chat/cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 
 
 def message(role, text):

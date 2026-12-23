@@ -56,4 +56,4 @@
 
 ## 개발과 운영
 
-[원문 보관 원칙](project-direction.md) · [MCP 도구와 CLI](reference.md) · [AI 클라이언트 동작 규칙](agent-workflow.md) · [다중 사용자용 설치 테스트](public-setup.md)
+[원문 보관 원칙](project-direction.md) · [MCP 도구와 CLI](reference.md) · [여러 AI 앱 연결](shared-work-clients.md) · [AI 공통 작업 규칙](agent-workflow.md) · [다중 사용자용 설치 테스트](public-setup.md)

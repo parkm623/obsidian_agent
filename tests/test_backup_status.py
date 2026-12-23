@@ -1,6 +1,10 @@
 import json
+from pathlib import Path
 import shutil
+import subprocess
+import sys
 from tests.record_helpers import RecordCase
+from obsidian_agent.drive_backup import configure_default
 from obsidian_agent.record_views import project_records
 from obsidian_agent.record_api import RecordingService
 from obsidian_agent.backup_status import import_backup_receipt, import_scheduler_receipt
@@ -16,6 +20,9 @@ class BackupStatusTests(RecordCase):
         report = rehearse(self.vault, self.reg['project_id'], folder)
         shutil.copyfile(folder / 'selected-project.zip', folder / 'downloaded-from-drive.zip')
         verify(folder / 'downloaded-from-drive.zip', report['archive_sha256'], folder / 'remote-restored')
+        return self.receipt(folder, report)
+
+    def receipt(self, folder, report):
         receipt = dict(project_id=self.reg['project_id'], snapshot_at=report['created_at'],
                        archive_sha256=report['archive_sha256'], archive_bytes=report['archive_bytes'],
                        record_count=1, verified_message_links=1, local_restore_verified=True,
@@ -25,6 +32,37 @@ class BackupStatusTests(RecordCase):
         path = folder / 'drive-receipt.json'
         path.write_text(json.dumps(receipt), encoding='utf-8')
         return path
+
+    def test_backup_scripts_round_trip_outside_repository(self):
+        """Simulate the documented Drive download with a local copy in a disposable vault."""
+        def run(script, *args):
+            path = Path(__file__).resolve().parents[1] / 'review' / script
+            result = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(path), *args],
+                                    cwd=self.root, capture_output=True, encoding='utf-8', timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        pid = self.reg['project_id']
+        configure_default(self.vault, 'test-folder', 'job', [pid])
+        targets = run('drive_backup_targets.py', self.vault, '--automation-id', 'job')
+        self.assertEqual([(row['project_id'], row['folder_id']) for row in targets], [(pid, 'test-folder')])
+        row = self.store.append(b'{"prompt":"hello"}', self.source())
+        project_records(self.vault, pid)
+        before = self.store.read(row['record_id'])
+        folder = self.root / '백업 시험'
+        report = run('prepare_backup_rehearsal.py', self.vault, pid, folder)
+        self.assertTrue(report['local_restore_verified'])
+        download = folder / 'downloaded-from-drive.zip'
+        shutil.copyfile(folder / 'selected-project.zip', download)
+        checked = run('verify_drive_backup.py', download, report['archive_sha256'], folder / 'remote-restored')
+        self.assertEqual(checked['verified_message_links'], 1)
+        restored = Path(checked['restored_vault']) / row['raw_path']
+        self.assertEqual(restored.read_bytes(), before[1])
+        receipt = self.receipt(folder, report)
+        result = run('publish_backup_status.py', self.vault, pid, '--backup-receipt', receipt)
+        self.assertEqual(result['backup']['archive_sha256'], report['archive_sha256'])
+        self.assertTrue(RecordingService(self.vault).status(pid)['restore_test_verified'])
+        self.assertEqual(self.store.read(row['record_id']), before)
 
     def test_verified_snapshot_is_reported_without_claiming_new_records_are_backed_up(self):
         receipt = self.evidence()
