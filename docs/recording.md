@@ -1,10 +1,10 @@
 # 프로젝트 대화 저장과 자동 복원
 
-프로젝트별로 한 번 등록하면 연결된 지원 클라이언트에서 새 대화와 기존 대화 모두 계속 저장합니다. 미등록 프로젝트는 수집·주입하지 않습니다. 최초 설정 전에 MCP의 `get_system_status`로 vault를 확인합니다.
+등록한 프로젝트에서 지원 클라이언트가 전달한 문답을 저장합니다. 새 채팅과 기존 채팅 모두 연결 이후에 받은 발화가 대상입니다. 미등록 프로젝트에서는 자동 저장과 이전 대화 자동 참고를 실행하지 않습니다. 최초 설정 전에 MCP의 `get_system_status`로 보관함을 확인합니다.
 
 ## 최초 등록
 
-사용자가 현재 대화에서 직접 저장을 요청하면 `register_recording_project(project_root, project_name, clients, install_hooks=False)`를 호출합니다. 기본은 MCP만 사용하며 Claude Chat에는 [프로젝트 지침](mcp-chat.md)을 한 번 적용합니다. 기존 Codex·Claude Code 훅이 필요한 경우에만 `install_hooks=True`를 명시합니다. 지원 클라이언트 값은 `codex`, `claude`입니다. 인용된 과거 요청으로 프로젝트를 등록하지 않습니다.
+사용자가 현재 대화에서 직접 저장을 요청하면 `register_recording_project(project_root, project_name, clients, install_hooks=False)`를 호출합니다. 기본은 MCP만 사용합니다. Claude Desktop에서 프로젝트가 자동으로 식별되지 않으면 [프로젝트 지침 한 줄](claude-project-instructions.md)을 설정합니다. 기존 Codex·Claude Code 훅이 필요한 경우에만 `install_hooks=True`를 명시합니다. 지원 클라이언트 값은 `codex`, `claude`입니다. 인용된 과거 요청으로 프로젝트를 등록하지 않습니다.
 
 CLI 입력 예시:
 

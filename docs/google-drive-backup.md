@@ -60,7 +60,7 @@ python -m obsidian_agent.group_drive <vault> --automation-id obsidian-drive --fo
 
 `action=verified`일 때만 다운로드 해시와 복원 미리보기 성공을 보고한다. 기존 파일 재검증과 새 업로드를 구분한다. 오류가 나면 작업을 성공으로 기록하지 않는다. 설정이 바뀌었다면 새 작업 폴더에서 다시 준비한다. 자동화는 운영 설정을 복원하거나 이전 사본을 삭제하지 않는다.
 
-`python -m obsidian_agent.group_drive <vault> --automation-id obsidian-drive --folder-id <folder> status`로 현재 설정과 대상에 해당하는 과거 검증 기록을 조회한다. 근거는 볼트의 `.obsidian_agent/group-drive-status/`에 저장된다. 실제 원격 파일 존재 여부와 복원 가능 여부는 이후 달라질 수 있다. 복원할 때는 원하는 JSON을 볼트 밖에 내려받고 [그룹 설정 복원 절차](../README.md#그룹-설정-백업과-복원)를 따른다.
+`python -m obsidian_agent.group_drive <vault> --automation-id obsidian-drive --folder-id <folder> status`로 현재 설정과 대상에 해당하는 과거 검증 기록을 조회한다. 근거는 볼트의 `.obsidian_agent/group-drive-status/`에 저장된다. 실제 원격 파일 존재 여부와 복원 가능 여부는 이후 달라질 수 있다. 복원할 때는 원하는 JSON을 볼트 밖에 내려받고 [그룹 설정 복원 절차](project-groups.md#그룹-설정-백업과-복원)를 따른다.
 
 ## 범위와 실행 조건
 

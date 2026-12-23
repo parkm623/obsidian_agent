@@ -22,7 +22,7 @@
 - 원문은 그룹 목록에서 확인한 세 ID로 `read_group_conversation(group_id, project_id, source_conversation_id)`을 호출한다. 이어 읽을 때도 같은 ID와 반환된 `next_cursor`를 쓴다. 커서가 만료되면 같은 그룹의 목록과 첫 페이지부터 다시 확인한다.
 - 과거 키워드나 이슈를 찾을 때는 `search_group_messages(query, group_id=...)`를 먼저 사용한다. 프로젝트의 기본 그룹을 요청했다면 `project_id`만 범위로 전달한다. 같은 검색어와 범위에 한해서만 다음 페이지를 읽는다.
 - 문맥이 필요하면 검색 응답의 그룹 ID와 원하는 결과의 세 ID로 `read_group_message_context(group_id, project_id, source_conversation_id, hit_id)`를 호출한다. `messages[match_index]`와 주변 발화의 역할·시각·기록 ID를 구분한다. `pending`인 발췌는 대조 전이라고 밝힌다. 잘린 발화나 수집되지 않은 구간을 추측하지 않는다. 결과가 만료되면 같은 그룹에서 다시 검색한다.
-- 누락·중지·재선택 경고가 있으면 사용자에게 알린다. 조회가 거부되거나 내용이 없어도 프로젝트 전체 조회, 원본 레코드, 노트 검색으로 우회하지 않는다. [그룹 설정과 조회 예시](../README.md#프로젝트-그룹과-개별-채팅-선택)를 참고한다.
+- 누락·중지·재선택 경고가 있으면 사용자에게 알린다. 조회가 거부되거나 내용이 없어도 프로젝트 전체 조회, 원본 레코드, 노트 검색으로 우회하지 않는다. [그룹 설정과 조회 예시](project-groups.md)를 참고한다.
 
 ## 그룹 노트와 설정 백업
 

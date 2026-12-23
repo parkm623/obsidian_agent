@@ -1,17 +1,17 @@
-# 새 Windows PC에서 한 번에 복원하기
+# 기존 개인용 EXE 또는 JSON으로 Windows에 설치하기
 
-이 문서는 17차 개인용 설치 파일 기준입니다. 새 PC에 별도 파일을 옮기지 않으려면 [단일 CMD로 개인용 설치](personal-cmd.md)를 사용하세요. 별도 외부 앱을 사용하는 [다중 사용자용 설치 안내](public-setup.md)도 있습니다.
+이 문서는 기존 개인용 EXE 또는 JSON을 보유한 경우에 사용합니다. 별도 파일을 옮기지 않으려면 [개인용 CMD 하나로 복원](personal-cmd.md)을 선택하세요. [다중 사용자용 설치](public-setup.md)는 테스트 중입니다.
 
 기존 PC가 사용 중인 Google Drive 동기화 폴더에서 **새 로컬 보관함**으로 복원합니다. 기존 PC와 새 PC에 같은 경로를 만들거나 채팅을 다시 등록할 필요가 없습니다.
 
-## GitHub에서 개인용 CMD 사용하기
+## Install-Personal.cmd 사용하기
 
-저장소에는 [Install-Personal.cmd](../Install-Personal.cmd)와 설치 소스만 있습니다. 로그인 토큰이나 개인용 Google 앱 등록 정보는 올리지 않습니다. 다음 두 방법 중 한 가지를 선택하세요.
+[Install-Personal.cmd](../Install-Personal.cmd)는 기존 개인용 EXE 또는 Google 앱 등록 파일이 필요합니다. 두 파일 모두 저장소에서 제공하지 않습니다. 아래 두 방법 중 하나를 선택하세요.
 
 1. **기존 개인용 EXE가 있다면** GitHub에서 `Install-Personal.cmd`를 원본 파일로 내려받습니다. 본인 PC에서 따로 가져온 `ObsidianAgent-Setup-17.exe`와 같은 폴더에 두고 CMD를 더블클릭합니다. CMD는 같은 폴더, 사용자 다운로드 폴더, `%LOCALAPPDATA%\ObsidianAgent\Installers` 순서로 찾고 원본과 SHA-256 값이 일치할 때만 실행합니다. 이 경로는 기존 17차 버전을 사용합니다.
 2. **최신 Git 소스로 설치하려면** GitHub에서 저장소 전체를 ZIP으로 내려받아 압축을 풀거나 복제합니다. 위 위치에 기존 EXE가 없는 상태에서 루트의 `Install-Personal.cmd`를 실행합니다. 본인 PC에서 비공개로 옮긴 `%LOCALAPPDATA%\ObsidianAgent\DriveSync\oauth-personal-client.json`을 사용합니다. 기본 위치에 없으면 해당 파일을 직접 선택합니다. 필요한 경우 WinGet으로 Python을 준비하고 Windows에서 임시 설치 파일을 만들어 검사합니다. 설치를 종료하면 임시 빌드를 정리합니다.
 
-두 경우 모두 브라우저에서 본인 계정으로 새로 로그인합니다. `sync-token.json`, `drive-token.dpapi` 등 로그인 토큰은 복사하지 마세요. 개인용 파일은 Git 작업 폴더 밖에서 보관하세요. CMD만 새 PC에 복사하면 앱 등록 정보가 없어 개인용 Drive에 연결할 수 없습니다. `Install-Personal.cmd --verify`로 로그인이나 설치 없이 파일을 검사할 수 있습니다.
+두 경우 모두 브라우저에서 본인 계정으로 새로 로그인합니다. `sync-token.json`, `drive-token.dpapi` 등 로그인 토큰은 복사하지 마세요. 개인용 파일은 Git 작업 폴더 밖에서 보관하세요. `Install-Personal.cmd`만 새 PC에 복사하면 앱 등록 정보가 없어 개인용 Drive에 연결할 수 없습니다. `Install-Personal.cmd --verify`로 로그인이나 설치 없이 파일을 검사할 수 있습니다.
 
 ## 새 PC에서 할 일
 
