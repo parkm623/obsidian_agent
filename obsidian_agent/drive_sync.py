@@ -151,10 +151,18 @@ def _exchange(vault, drive, scope, roots, paused):
     checksum = digest(encoded(state))
     if checksum != original:
         atomic(_file(vault, 'state.json'), encoded(dict(state, sha256=checksum)))
-    return dict(status='view_conflict' if issues else 'synced', project_count=len(merged['projects']),
+    result = dict(status='view_conflict' if issues else 'synced', project_count=len(merged['projects']),
                 downloaded_records=len(additions), uploaded_records=len(outgoing),
                 settings_uploaded=changed, settings_applied=merged != local,
                 view_conflict_project_ids=issues, tracked_records=len(known))
+    # The file opt-in is local to this PC. A remote registration cannot grant it.
+    selected = {r['project_id']: r for r in plan.registrations
+                if r.get('sync_notes') is True and r['enabled']
+                and r['project_id'] in local_ids and _included(r, scope, policy)}
+    if selected:
+        from obsidian_agent import note_exchange
+        result['note_sync'] = note_exchange.exchange(vault, drive, selected)
+    return result
 
 
 def _attempt(vault, connect, scope, roots, *, save_pending=False):

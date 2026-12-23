@@ -63,13 +63,13 @@ def read_json(path):
     return json.loads(Path(path).read_bytes().decode('utf-8-sig'), object_pairs_hook=unique)
 
 
-def guarded_atomic(path, raw, expected, backup_dir):
+def guarded_atomic(path, raw, expected, backup_dir, *, preserve_suffix=False):
     """Preserve the displaced inode and publish without replacing a concurrent save."""
     path, backup_dir = Path(path), Path(backup_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     backup_dir.mkdir(parents=True, exist_ok=True)
     temporary = path.parent / ('.record-' + uuid.uuid4().hex)
-    backup = backup_dir / (uuid.uuid4().hex + '.md')
+    backup = backup_dir / (uuid.uuid4().hex + (path.suffix if preserve_suffix else '.md'))
     atomic(temporary, raw)
     displaced = False
     try:

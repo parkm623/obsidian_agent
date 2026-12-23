@@ -7,7 +7,8 @@ import re
 from obsidian_agent.config import load_settings
 from obsidian_agent.daily_chat import policy_path
 from obsidian_agent.display_numbers import assign_numbers, read_numbers
-from obsidian_agent.drive_backup import load_policy
+from obsidian_agent.drive_backup import _identifier, load_policy
+from obsidian_agent.drive_sync import _scope
 from obsidian_agent.group_notes import _safe_label
 from obsidian_agent.project_registry import ProjectRegistry
 from obsidian_agent.record_io import checked, digest, encoded, guarded_atomic, now, read_json, recording_lock
@@ -15,7 +16,7 @@ from obsidian_agent.shared_work import project_lock
 
 
 NOTE = '프로젝트 관리.md'
-_HEADER = re.compile(r'<!-- obsidian-agent:projects v1 ([0-9a-f]{64}) ([0-9a-f]{64}) -->\r?\n')
+_HEADER = re.compile(r'<!-- obsidian-agent:projects v([12]) ([0-9a-f]{64}) ([0-9a-f]{64}) -->\r?\n')
 _END = '<!-- obsidian-agent:projects:end -->'
 _SUBMIT = '변경 사항 적용'
 _LABELS = {'auto_save': '자동 저장', 'auto_context': '이전 대화 자동 참고', 'drive': 'Google Drive 백업·동기화'}
@@ -25,14 +26,14 @@ _CLIENTS = {'codex': 'Codex', 'claude': 'Claude', 'chatgpt': 'ChatGPT', 'gemini'
 def _read(registry):
     path = checked(registry.vault, registry.vault / NOTE)
     if not path.exists():
-        return None, '', '', '', '\n\n## 내 메모\n\n'
+        return None, '', '', '', '', '\n\n## 내 메모\n\n'
     raw = path.read_bytes()
     text = raw.decode('utf-8-sig')
     header = _HEADER.match(text)
     front, marker, memo = text.partition(_END)
     if not header or not marker or not front.endswith('\n'):
         raise ValueError('Unrecognized project note. Preserve the existing note before creating a new one')
-    return raw, header[1], header[2], front[header.end():].replace('\r\n', '\n'), memo
+    return raw, *header.groups(), front[header.end():].replace('\r\n', '\n'), memo
 
 
 def _environment(registry):
@@ -75,6 +76,21 @@ def _drive(row, env):
     return enrolled, '백업만' if enrolled else '꺼짐'
 
 
+def _notes_available(row, env):
+    """A backup-only destination cannot accept file sync consent."""
+    sync = env['sync']
+    if sync['enabled'] is not True:
+        return False
+    try:
+        scope = _scope(sync['project_ids'])
+        folder = _identifier(sync['folder_id'])
+    except ValueError:
+        return False
+    return (folder != (env['policy'] or {}).get('folder_id')
+            and (scope == 'enrolled' or row['project_id'] in scope)
+            and _drive(row, env)[0] is not None)
+
+
 def _projects(rows, env):
     numbers = env['numbers']
     if any(row['project_id'] not in numbers for row in rows):
@@ -88,18 +104,22 @@ def _projects(rows, env):
             services.update(row.get('relay_sources', {}))
         clients = ' · '.join(_safe_label(_CLIENTS.get(s, s)) for s in sorted(services))
         drive, state = _drive(row, env)
-        flags = dict(auto_save=row.get('auto_save', True), auto_context=row.get('auto_context', True), drive=drive)
-        if any(type(flags[k]) is not bool for k in ('auto_save', 'auto_context')):
+        flags = dict(auto_save=row.get('auto_save', True), auto_context=row.get('auto_context', True),
+                     drive=drive, sync_notes=row.get('sync_notes', False))
+        if any(type(flags[k]) is not bool for k in ('auto_save', 'auto_context', 'sync_notes')):
             raise ValueError('Invalid project preferences')
         yield row, numbers[pid], _safe_label(row['project_name']), clients, flags, state
 
 
-def _layout(rows, env):
+def _layout(rows, env, *, legacy=False):
     """Bind each task position to a real registry ID, never to Markdown labels or links."""
     projects = list(_projects(rows, env))
     lines = ['# 프로젝트 관리', '', '## 적용 중인 설정', '',
              '| 번호 | 프로젝트 | 연결 AI | 자동 저장 | 이전 대화 참고 | Drive |',
              '| ---: | --- | --- | :---: | :---: | :---: |']
+    if not legacy:
+        lines[-2] += ' 노트 (이 PC) |'
+        lines[-1] += ' :---: |'
     controls = {}
 
     def task(label, value, key):
@@ -111,6 +131,12 @@ def _layout(rows, env):
         if not row['enabled']:
             save = context = state = '전체 중지'
         lines.append(f'| {num} | {name} | {clients} | {save} | {context} | {state} |')
+        if not legacy:
+            notes = '꺼짐'
+            if flags['sync_notes']:
+                active = row['enabled'] and flags['drive'] and _notes_available(row, env)
+                notes = '켜짐' if active else '일시 중지'
+            lines[-1] += f' {notes} |'
     lines.extend(['', '## 설정 변경', '',
                   '> [!tip] 체크한 항목을 켭니다',
                   '> 원하는 항목을 바꾼 뒤 맨 아래 **변경 사항 적용**을 체크하세요.',
@@ -132,6 +158,11 @@ def _layout(rows, env):
                 lines.append('- Google Drive 백업 정책을 먼저 확인하세요.')
             else:
                 task(label, flags[field], (row['project_id'], field))
+        if not legacy:
+            if flags['sync_notes'] or _notes_available(row, env):
+                task('일반 노트·내 메모·첨부파일 동기화', flags['sync_notes'], (row['project_id'], 'sync_notes'))
+            else:
+                lines.append('- 노트를 동기화하려면 이 PC의 Google Drive 설정을 먼저 확인하세요.')
     lines.extend(['', '## 적용', '',
                   '자동 저장을 꺼도 기존 대화와 이미 접수한 기록은 유지됩니다. '
                   '자동 참고를 끄면 새 질문에 이전 대화를 자동으로 불러오지 않습니다. '
@@ -139,6 +170,10 @@ def _layout(rows, env):
                   'Drive를 켜면 이 PC에서 기존 원문과 설정도 등록된 계정으로 전송될 수 있습니다. '
                   '끄면 이 PC의 프로젝트 백업과 동기화가 멈추고 기존 파일은 남습니다. '
                   '공용 그룹·고정 번호 백업은 별도로 유지됩니다.', ''])
+    if not legacy:
+        lines.extend(['**노트 동기화는 PC마다 따로 켜세요.** Google Drive 동기화도 함께 체크해야 합니다. '
+                      '선택한 프로젝트 폴더의 기존 일반 노트, 프로젝트·대화 노트의 ‘내 메모’, 지원하는 첨부파일도 '
+                      'Drive로 전송됩니다. 이 관리 노트의 메모는 이 PC에만 남습니다.', ''])
     task(_SUBMIT, False, None)
     lines.extend(['', '적용되지 않으면 AI에게 “프로젝트 관리 노트 변경 사항을 확인해 줘”라고 요청하세요.', ''])
     return lines, controls
@@ -148,7 +183,7 @@ def _render(rows, env, memo):
     lines, _ = _layout(rows, env)
     body = '\n'.join(lines)
     stamp = digest(encoded([rows, env]))
-    header = f'<!-- obsidian-agent:projects v1 {stamp} {digest(body.encode())} -->\n'
+    header = f'<!-- obsidian-agent:projects v2 {stamp} {digest(body.encode())} -->\n'
     return (header + body + _END + memo).encode('utf-8')
 
 
@@ -163,7 +198,7 @@ def _write(registry, raw, rendered):
 def refresh_project_note(vault, preserve_draft_as_copy=False):
     """Publish a fresh snapshot. Never discard unchecked drafts, personal notes or unrelated files."""
     registry = ProjectRegistry(vault)
-    raw, _, baseline, body, memo = _read(registry)
+    raw, _, _, baseline, body, memo = _read(registry)
     draft = raw is not None and digest(body.encode()) != baseline
     if draft and preserve_draft_as_copy is not True:
         raise ValueError('Project note has unapplied edits. Preview the changes before refreshing')
@@ -192,11 +227,12 @@ def refresh_if_clean(vault):
 
 
 def _preview(registry):
-    raw, stamp, baseline, body, memo = _read(registry)
+    raw, version, stamp, baseline, body, memo = _read(registry)
     rows, env = registry.list(), _environment(registry)
     if raw is None or stamp != digest(encoded([rows, env])):
         raise ValueError('Missing or stale project note. Preserve your edits and refresh the note')
-    expected, controls = _layout(rows, env)
+    # Keep previously drafted v1 edits bound to the old checkbox positions.
+    expected, controls = _layout(rows, env, legacy=version == '1')
     edits, submitted = {}, False
     actual = body.split('\n')
     if digest('\n'.join(expected).encode()) != baseline or len(expected) != len(actual):
@@ -215,7 +251,10 @@ def _preview(registry):
     changes = []
     for row, num, _, _, flags, _ in _projects(rows, env):
         pid = row['project_id']
-        for field, value in edits.get(pid, {}).items():
+        selected = edits.get(pid, {})
+        if selected.get('sync_notes') and not selected.get('drive', flags['drive']):
+            raise ValueError(f'{num}번 프로젝트의 노트를 동기화하려면 Google Drive 동기화도 체크하세요.')
+        for field, value in selected.items():
             changes.append(dict(project_id=pid, project_number=num, project_name=row['project_name'],
                                 setting=field, before=flags[field], after=value))
     result = dict(note_path=NOTE, changes=changes, can_apply=bool(changes), submitted=submitted,
@@ -237,7 +276,9 @@ def _updated(rows, edits, env):
         if not row['enabled']:
             raise ValueError('Stopped projects must be resumed separately')
         for key, value in changes.items():
-            if key != 'drive':
+            if key == 'sync_notes' and not value:
+                row.pop(key, None)
+            elif key != 'drive':
                 row[key] = value
             elif not value:
                 # Keep the original enrollment for safe resumption and never issue a remote delete.
@@ -263,9 +304,9 @@ def apply_project_note_changes(vault, preview_token):
         raise ValueError('No submitted changes or stale preview. Preview the project note again')
     updated = _updated(rows, edits, env)
     rendered = _render(updated, env, memo)
-    # A Drive pause must wait for any ongoing transfer. Ordinary edits do not wait for the network.
+    # Serialize both device-local Drive switches with in-flight transfers.
     lock = (project_lock(registry.vault, '_drive_sync')
-            if any('drive' in change for change in edits.values()) else nullcontext())
+            if any('drive' in change or 'sync_notes' in change for change in edits.values()) else nullcontext())
     with lock, recording_lock(registry.vault):
         if registry.list() != rows or _environment(registry) != env:
             raise ValueError('Settings changed. Preview the project note again')
@@ -284,7 +325,7 @@ def process_project_note(vault, *, sync_settings=None):
     submitted = False
     try:
         registry = ProjectRegistry(vault)
-        raw, _, _, body, _ = _read(registry)
+        raw, _, _, _, body, _ = _read(registry)
         if raw and sync_settings is not None:
             current = load_settings(Path(__file__).resolve().parents[1])
             if current.vault_path != registry.vault or current.config.get('drive_sync') != sync_settings:

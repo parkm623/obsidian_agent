@@ -75,7 +75,11 @@ def _numbered_read(fn):
 
 @mcp.tool()
 def get_drive_sync_status() -> dict:
-    """Read the last local sync result. No network access, transfer or backup job."""
+    """Read the last local sync result without network access or a backup job.
+
+    Report conversation status and optional note_sync.status separately. A synced
+    conversation does not imply that personal notes and attachments were synced.
+    """
     return sync_status(VAULT_PATH) if sync_events.enabled(SETTINGS) else {'status': 'disabled'}
 
 

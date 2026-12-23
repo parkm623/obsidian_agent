@@ -22,6 +22,18 @@ _FOLDER_FIELDS = 'id,mimeType,appProperties,trashed,ownedByMe,shared'
 _FILE_FIELDS = 'id,name,parents,mimeType,trashed,ownedByMe,shared,size,sha256Checksum,modifiedTime,version'
 _PREFIX = 'obsidian-sync-v1-'
 _BATCH = re.compile(_PREFIX + r'(?:part-)?([a-f0-9]{64})\.json')
+_NOTE_PREFIX = 'obsidian-notes-v1-'
+_NOTE_BATCH = re.compile(_NOTE_PREFIX + r'(?P<part>part-)?(?P<pid>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-'
+                         r'(?P<sha>[a-f0-9]{64})\.json')
+
+
+def _batch_sha(name):
+    if isinstance(name, str):
+        if match := _BATCH.fullmatch(name):
+            return match[1]
+        if match := _NOTE_BATCH.fullmatch(name):
+            return match['sha']
+    return None
 
 
 def authorize_sync() -> None:
@@ -136,16 +148,22 @@ class _SyncDrive:
     def _batch(self, item):
         self._file_id(item)
         name, size = item.get('name'), str(item.get('size'))
-        match = _BATCH.fullmatch(name) if isinstance(name, str) else None
-        if (not match or item.get('mimeType') != 'application/json'
+        expected = _batch_sha(name)
+        if (not expected or item.get('mimeType') != 'application/json'
                 or item.get('ownedByMe') is not True or item.get('shared') is not False
-                or item.get('sha256Checksum') != match[1] or not re.fullmatch('[0-9]{1,7}', size)
+                or item.get('sha256Checksum') != expected or not re.fullmatch('[0-9]{1,7}', size)
                 or not 0 < int(size) <= MAX_BATCH_BYTES):
             raise ValueError('Invalid sync batch metadata')
         return item
 
     def list_files(self) -> list[dict]:
-        params = dict(q=f"'{self.folder_id}' in parents and trashed = false and name contains '{_PREFIX}'",
+        return self._list(_PREFIX)
+
+    def list_note_files(self) -> list[dict]:
+        return self._list(_NOTE_PREFIX)
+
+    def _list(self, prefix):
+        params = dict(q=f"'{self.folder_id}' in parents and trashed = false and name contains '{prefix}'",
                       fields=f'nextPageToken,incompleteSearch,files({_FILE_FIELDS})', pageSize=200)
         files, ids, pages = [], set(), set()
         while True:
@@ -157,7 +175,7 @@ class _SyncDrive:
                 if file_id in ids:
                     raise ValueError('Duplicate file ID in sync listing')
                 ids.add(file_id)
-                if str(item.get('name')).startswith(_PREFIX):
+                if str(item.get('name')).startswith(prefix):
                     files.append(self._batch(item))
             if 'nextPageToken' not in page:
                 return files
@@ -179,9 +197,9 @@ class _SyncDrive:
 
     def upload(self, name: str, data: bytes) -> dict:
         """Create only. Reconcile uncertain outcomes by content hash on the next sync."""
-        match = _BATCH.fullmatch(name) if isinstance(name, str) else None
+        expected = _batch_sha(name)
         if (not isinstance(data, bytes) or not 0 < len(data) <= MAX_BATCH_BYTES
-                or not match or match[1] != digest(data)):
+                or expected != digest(data)):
             raise ValueError('Sync batch name must match its content and size limit')
         boundary = uuid4().hex
         metadata = encoded(dict(name=name, mimeType='application/json', parents=[self.folder_id]))
